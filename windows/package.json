@@ -19,6 +19,7 @@
         "start:demo": "cross-env OWA_DEMO=1 electron .",
         "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
         "test": "vitest run",
+        "dist:signed": "pwsh -NoProfile -File scripts/dist-signed.ps1",
         "dist": "yarn build && yarn build:mcp:standalone && electron-builder --win nsis zip --x64 --publish never && electron-builder --win nsis --arm64 --config electron-builder.arm64.yml --publish never",
         "setup:electron": "node node_modules/electron/install.js",
         "lint:styles": "arui-presets-lint styles --max-warnings=0",
