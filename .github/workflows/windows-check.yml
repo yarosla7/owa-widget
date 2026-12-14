@@ -1,0 +1,48 @@
+name: Windows release checks
+on:
+  push:
+    branches: [main]
+    paths: ['windows/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: windows/.nvmrc
+      - name: Install Corepack
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP 'corepack-pinned'
+          npm install --prefix $prefix --no-save --no-package-lock --ignore-scripts corepack@0.36.0
+          if ($LASTEXITCODE) { throw 'Corepack installation failed' }
+          "$prefix/node_modules/.bin" >> $env:GITHUB_PATH
+      - run: yarn install --immutable
+      - name: Validate release scripts without a signing key
+        run: |
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path scripts/dist-signed.ps1).Path, [ref]$null, [ref]$errors)
+          if ($errors.Count) { throw ($errors -join [Environment]::NewLine) }
+          node scripts/check-signed-config.cjs
+      - run: yarn setup:electron
+      - run: yarn test
+      - name: Check packaging without publishing or uploading artifacts
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          yarn dist
+          if ($LASTEXITCODE) { throw 'Packaging failed' }
+          node scripts/check-fuses.mjs 'release/win-unpacked/OWA Widget.exe' 'release/win-arm64-unpacked/OWA Widget.exe'
+          if ($LASTEXITCODE) { throw 'Electron fuse check failed' }
+          node scripts/check-mcp-sea.mjs dist/mcp-standalone/x64/owa-widget-mcp.exe dist/mcp-standalone/arm64/owa-widget-mcp.exe

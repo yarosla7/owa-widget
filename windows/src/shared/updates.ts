@@ -1,4 +1,4 @@
-import { type UpdateCheckResult } from './types';
+import type { UpdateCheckResult } from './types';
 
 export const RELEASES_API = 'https://api.github.com/repos/yarosla7/owa-widget/releases/latest';
 export const RELEASES_PAGE = 'https://github.com/yarosla7/owa-widget/releases';

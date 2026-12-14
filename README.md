@@ -4,7 +4,15 @@
 
 ## Скачать
 
-[Релизы для Windows и macOS](https://github.com/yarosla7/owa-widget/releases) появятся после проверки сборок. Сейчас доступны исходники. Кнопка **Code → Download ZIP** скачивает проект для разработки.
+**Windows** · [Скачать для Intel и AMD (x64)](https://github.com/yarosla7/owa-widget/releases/latest/download/OWA-Widget-Setup-x64.exe) · [Скачать для ARM64](https://github.com/yarosla7/owa-widget/releases/latest/download/OWA-Widget-Setup-arm64.exe)
+
+[Последняя версия для Windows](https://github.com/yarosla7/owa-widget/releases/latest) · [Контрольные суммы SHA-256](https://github.com/yarosla7/owa-widget/releases/latest/download/SHA256SUMS.txt)
+
+Установщик подписан самоподписанным сертификатом. Windows может показать неизвестного издателя. При блокировке обратитесь к администратору. Перед обновлением закройте виджет в трее. Удалять прежнюю версию не нужно.
+
+В разделе **Настройки → Обновления** можно проверить версию вручную или включить «Уведомлять о новых версиях». Виджет проверяет GitHub при запуске и затем не чаще раза в сутки. Установку запускает пользователь.
+
+**macOS** · Доступны исходники и инструкция по сборке ниже.
 
 | Платформа | Код | Основа |
 | --- | --- | --- |

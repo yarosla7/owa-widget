@@ -1,0 +1,224 @@
+name: Publish Windows release
+on:
+  push:
+    branches: [release/windows-signed]
+    paths: [.github/workflows/publish-windows.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: owa-windows-publication
+jobs:
+  package:
+    if: github.repository == 'yarosla7/owa-widget' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Publish Windows 1.10.1')))
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: windows/.nvmrc
+      - name: Pinned Corepack
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP 'corepack-pinned'
+          npm install --prefix $prefix --no-save --no-package-lock --ignore-scripts corepack@0.36.0
+          if ($LASTEXITCODE) { throw 'Corepack failed' }
+          "$prefix/node_modules/.bin" >> $env:GITHUB_PATH
+      - run: yarn install --immutable
+      - run: yarn setup:electron
+      - run: node scripts/check-signed-config.cjs
+      - run: yarn test
+      - run: yarn build
+      - name: Build both installers using a disposable self-signed identity
+        env:
+          ELECTRON_BUILDER_OFFLINE: 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numeric release version' }
+          # Retain the original copyright and MIT license in the binaries.
+          $meta = Get-Content -Raw -Encoding utf8 package.json | ConvertFrom-Json -AsHashtable
+          $meta.author = @{ name = 'Ярослав Янин' }
+          $meta | ConvertTo-Json -Depth 60 | Set-Content -Encoding utf8 package.json
+          $out = New-Item -ItemType Directory -Path output
+          $cert = New-SelfSignedCertificate -Subject 'CN=Ярослав Янин, OU=OWA Widget Self-Signed' -Type CodeSigningCert -CertStoreLocation 'Cert:\CurrentUser\My' -KeyAlgorithm RSA -KeyLength 3072 -KeyExportPolicy NonExportable -HashAlgorithm SHA256 -NotAfter (Get-Date).AddDays(90)
+          try {
+            $env:OWA_SIGNER = $cert.Thumbprint
+            Export-Certificate -Cert $cert -FilePath "$out/signer.der" -Type CERT | Out-Null
+            @'
+          const arch = process.env.OWA_ARCH;
+          if (!['x64','arm64'].includes(arch) || !/^[A-F0-9]{40}$/.test(process.env.OWA_SIGNER)) throw Error('Invalid Windows signing parameters');
+          module.exports = {
+            extends: 'electron-builder.yml',
+            directories: { output: 'release/' + arch },
+            forceCodeSigning: true,
+            win: { signtoolOptions: { certificateSha1: process.env.OWA_SIGNER, signingHashAlgorithms: ['sha256'] } },
+            nsis: { artifactName: 'OWA-Widget-Setup-' + arch + '.exe' }
+          };
+          '@ | Set-Content -Encoding utf8 windows.cjs
+            foreach ($arch in @('x64','arm64')) {
+              $env:OWA_ARCH = $arch
+              & yarn electron-builder --win nsis "--$arch" --config windows.cjs --publish never
+              if ($LASTEXITCODE) { throw "Packaging failed for $arch" }
+              $setup = "release/$arch/OWA-Widget-Setup-$arch.exe"
+              $app = @(Get-ChildItem "release/$arch/win*-unpacked/OWA Widget.exe" -File)
+              if ($app.Count -ne 1) { throw "Unexpected app count for $arch" }
+              $exe = $app[0].FullName
+              & node scripts/check-fuses.mjs $exe
+              if ($LASTEXITCODE) { throw 'Fuse check failed' }
+              foreach ($file in @($setup,$exe)) {
+                $sig = Get-AuthenticodeSignature -LiteralPath $file
+                $publisher = (Get-Item -LiteralPath $file).VersionInfo.CompanyName
+                if ($publisher -ne 'Ярослав Янин' -or $sig.SignerCertificate.Subject -notlike '*CN=Ярослав Янин*') { throw "Publisher mismatch on $file ($publisher)" }
+                Write-Host "$file - $publisher - $($sig.Status) - $($sig.SignerCertificate.Thumbprint)"
+                if ($sig.SignerCertificate.Thumbprint -ne $cert.Thumbprint -or $sig.Status -in @('NotSigned','HashMismatch')) { throw "Signature missing or mismatched on $file" }
+              }
+              Copy-Item -LiteralPath $setup -Destination $out.FullName
+              Copy-Item -LiteralPath $exe -Destination "$out/app-$arch.exe"
+            }
+          } finally {
+            Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction Stop
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-candidate
+          path: windows/output/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+  verify:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-candidate
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: source
+          persist-credentials: false
+      - name: Verify the four Authenticode signatures against this build's public key only
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y osslsigncode
+          openssl x509 -in signer.der -inform DER -out signer.pem
+          openssl x509 -in signer.pem -noout -subject -dates -fingerprint -sha256
+          mkdir verified
+          for arch in x64 arm64; do
+            setup="OWA-Widget-Setup-$arch.exe"
+            for file in "$setup" "app-$arch.exe"; do
+              osslsigncode verify -CAfile signer.pem -in "$file"
+            done
+            cp "$setup" verified/
+          done
+          sha256sum app-*.exe signer.der > verified/BUILD-INFO.txt
+          openssl x509 -in signer.pem -noout -nameopt utf8 -subject -dates -fingerprint -sha256 >> verified/BUILD-INFO.txt
+          echo "Source: https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA" >> verified/BUILD-INFO.txt
+          node -p "require('./source/windows/package.json').version" > verified/VERSION
+          cd verified
+          sha256sum OWA-*.exe BUILD-INFO.txt | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: checked-windows
+          path: verified/
+          retention-days: 1
+          compression-level: 0
+  release:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: checked-windows
+      - name: Publish verified Windows assets as Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: yarosla7/owa-widget
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "$GH_REPO"
+          test "$(gh api repos/$GH_REPO --jq .private)" = false
+          version=$(cat VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag=v$version
+          sha256sum --check SHA256SUMS.txt
+          cat > notes.md <<'END'
+          ## Установка Windows
+
+          | Процессор | Установщик в разделе Assets |
+          | --- | --- |
+          | Intel или AMD, 64 бита | **OWA-Widget-Setup-x64.exe** |
+          | Windows на ARM | **OWA-Widget-Setup-arm64.exe** |
+
+          Перед обновлением закройте виджет в трее. Установите поверх предыдущей версии, чтобы сохранить профиль. Откройте **OWA Widget** из меню «Пуск». При первом подключении укажите адрес сервера OWA.
+
+          ## Что изменилось
+
+          - Статистика открывается в компактном виджете. Счётчики приглашений и пересечений можно включить в настройках.
+          - Обновления доступны по [постоянной ссылке](https://github.com/yarosla7/owa-widget/releases/latest). Для уведомлений включите **Настройки → Обновления → Уведомлять о новых версиях**. Установку новой версии запускает пользователь.
+
+          Выпуск содержит самостоятельный виджет для Windows. Отдельный адаптер MCP и приложение для macOS в этот выпуск не входят.
+
+          ## Проверка файлов
+
+          Издатель сборки — Ярослав Янин. Сертификат самоподписанный. Windows может показать неизвестного издателя. Сверьте SHA-256 с `SHA256SUMS.txt`. Файл `BUILD-INFO.txt` содержит отпечаток сертификата, хеши приложений и ссылку на исходники. При блокировке сохраните текст события для разбора. Менять настройки защиты или устанавливать сертификат не требуется.
+
+          В основе проекта [win-owa-widget](https://github.com/dmitrbrvsk/win-owa-widget) от Dmitry Borovskiy, лицензия MIT.
+          END
+          gh release create "$tag" --target "$GITHUB_SHA" --draft --title "OWA Widget $version для Windows · x64 и ARM64" --notes-file notes.md OWA-Widget-Setup-{x64,arm64}.exe BUILD-INFO.txt SHA256SUMS.txt
+          gh release download "$tag" -D check
+          cmp SHA256SUMS.txt check/SHA256SUMS.txt
+          (cd check && sha256sum --check SHA256SUMS.txt)
+          gh release edit "$tag" --draft=false --prerelease=false --latest
+          gh release view "$tag" --json isDraft,isPrerelease,url,assets
+  public-check:
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: windows/.nvmrc
+      - name: Check anonymous downloads and the widget's version comparison
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import { releaseInfo, RELEASES_API } from './windows/src/shared/updates.ts'
+          import { readFileSync } from 'node:fs'
+          import assert from 'node:assert/strict'
+          const version = JSON.parse(readFileSync('windows/package.json', 'utf8')).version
+          for (let i=0; i<12; ++i) {
+            const response = await fetch(RELEASES_API, {headers: {'User-Agent':'OWA-Widget', 'Accept':'application/vnd.github+json'}, redirect:'manual'})
+            if(response.status===200) {
+              const release = await response.json()
+              if (release.tag_name === 'v' + version) {
+                for (const [current,expected] of [['1.10.0','available'],[version,'current']]) {
+                  const { result,url } = releaseInfo(release, current)
+                  console.log(current, result.status, url)
+                  assert.equal(result.status,expected)
+                }
+                process.exit(0)
+              }
+            }
+            console.log('Waiting for latest release',response.status)
+            await new Promise(resolve=>setTimeout(resolve,10000))
+          }
+          throw Error('Latest release unavailable')
+          JS
+          for file in OWA-Widget-Setup-{x64,arm64}.exe BUILD-INFO.txt SHA256SUMS.txt; do
+            curl -fsSL --retry 5 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/$file" -o "$file"
+          done
+          sha256sum -c SHA256SUMS.txt
