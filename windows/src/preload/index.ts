@@ -1,0 +1,99 @@
+import { contextBridge, ipcRenderer } from 'electron';
+
+import { IPC, type OwaApi } from '../shared/types';
+
+function subscribe<T>(channel: string, cb: (payload: T) => void) {
+    const handler = (_e: unknown, payload: T) => cb(payload);
+    ipcRenderer.on(channel, handler);
+    return () => {
+        ipcRenderer.removeListener(channel, handler);
+    };
+}
+
+const api: OwaApi = {
+    getMeetingTemplates: (account) => ipcRenderer.invoke(IPC.getMeetingTemplates, account),
+    saveMeetingTemplate: (account, input) =>
+        ipcRenderer.invoke(IPC.saveMeetingTemplate, account, input),
+    deleteMeetingTemplate: (account, id) =>
+        ipcRenderer.invoke(IPC.deleteMeetingTemplate, account, id),
+    onPaletteRequested: (cb) => subscribe(IPC.paletteRequested, () => cb()),
+    addAccount: (draft) => ipcRenderer.invoke(IPC.addAccount, draft),
+    renameAccount: (id, label, color) => ipcRenderer.invoke(IPC.renameAccount, id, label, color),
+    removeAccount: (id) => ipcRenderer.invoke(IPC.removeAccount, id),
+    setPrimaryAccount: (id) => ipcRenderer.invoke(IPC.setPrimaryAccount, id),
+    setAccountVisible: (id, visible) => ipcRenderer.invoke(IPC.setAccountVisible, id, visible),
+    showAllAccounts: () => ipcRenderer.invoke(IPC.showAllAccounts),
+    selectAccount: (id) => ipcRenderer.invoke(IPC.selectAccount, id),
+    recoverAccountData: (account) => ipcRenderer.invoke(IPC.recoverAccountData, account),
+    getMcpState: () => ipcRenderer.invoke(IPC.getMcpState),
+    setMcpAccess: (access) => ipcRenderer.invoke(IPC.setMcpAccess, access),
+    setPrivacyMode: (enabled) => ipcRenderer.invoke(IPC.setPrivacyMode, enabled),
+    saveParticipantGroup: (account, input) =>
+        ipcRenderer.invoke(IPC.saveParticipantGroup, account, input),
+    deleteParticipantGroup: (account, id) =>
+        ipcRenderer.invoke(IPC.deleteParticipantGroup, account, id),
+    onConnectionProgress: (cb) => subscribe(IPC.connectionProgress, cb),
+    getSupportReport: () => ipcRenderer.invoke(IPC.getSupportReport),
+    checkForUpdates: () => ipcRenderer.invoke(IPC.checkForUpdates),
+    openUpdatePage: (version) => ipcRenderer.invoke(IPC.openUpdatePage, version),
+    setUpdateNotifications: (enabled) => ipcRenderer.invoke(IPC.setUpdateNotifications, enabled),
+    deferUpdate: (version, skip) => ipcRenderer.invoke(IPC.deferUpdate, version, skip),
+    getSnapshot: () => ipcRenderer.invoke(IPC.getSnapshot),
+    onSnapshot: (cb) => subscribe(IPC.snapshot, cb),
+    syncNow: () => ipcRenderer.invoke(IPC.syncNow),
+    getDetails: (id) => ipcRenderer.invoke(IPC.getDetails, id),
+    getAttendeesForSearch: (id) => ipcRenderer.invoke(IPC.getAttendeesForSearch, id),
+    respond: (id, action) => ipcRenderer.invoke(IPC.respond, id, action),
+    replyToMeeting: (input) => ipcRenderer.invoke(IPC.replyToMeeting, input),
+    openUrl: (url) => ipcRenderer.invoke(IPC.openUrl, url),
+    copyText: (text) => ipcRenderer.invoke(IPC.copyText, text),
+    meetingMenu: (id) => ipcRenderer.invoke(IPC.meetingMenu, id),
+    saveSettings: (u, source) => ipcRenderer.invoke(IPC.saveSettings, u, source),
+    testConnection: (u, source) => ipcRenderer.invoke(IPC.testConnection, u, source),
+    trustCertificate: (fp, accountId) => ipcRenderer.invoke(IPC.trustCertificate, fp, accountId),
+    forgetCertificate: () => ipcRenderer.invoke(IPC.forgetCertificate),
+    clearCache: () => ipcRenderer.invoke(IPC.clearCache),
+    getNote: (id) => ipcRenderer.invoke(IPC.getNote, id),
+    setNote: (id, text) => ipcRenderer.invoke(IPC.setNote, id, text),
+    clearNotes: () => ipcRenderer.invoke(IPC.clearNotes),
+    openLog: () => ipcRenderer.invoke(IPC.openLog),
+    openSettings: () => ipcRenderer.invoke(IPC.openSettings),
+    openAvailability: () => ipcRenderer.invoke(IPC.openAvailability),
+    openCalendar: (selection) => ipcRenderer.invoke(IPC.openCalendar, selection),
+    getCalendarSelection: () => ipcRenderer.invoke(IPC.getCalendarSelection),
+    onCalendarSelection: (cb) => subscribe(IPC.calendarSelection, cb),
+    getAvailability: (r, source) => ipcRenderer.invoke(IPC.getAvailability, r, source),
+    openStats: () => ipcRenderer.invoke(IPC.openStats),
+    getStatsEvents: (r, source) => ipcRenderer.invoke(IPC.getStatsEvents, r, source),
+    exportMeetingStats: (days) => ipcRenderer.invoke(IPC.exportMeetingStats, days),
+    closeWindow: () => ipcRenderer.invoke(IPC.closeWindow),
+    quit: () => ipcRenderer.invoke(IPC.quit),
+    onReminder: (cb) => subscribe(IPC.reminder, cb),
+    getReminder: () => ipcRenderer.invoke(IPC.getReminder),
+    snoozeReminder: (m) => ipcRenderer.invoke(IPC.snoozeReminder, m),
+    onPopupShown: (cb) => subscribe(IPC.popupShown, () => cb()),
+    onOpenEvent: (cb) => subscribe<string>(IPC.openEvent, (id) => cb(id)),
+    resizePopup: (h) => ipcRenderer.send(IPC.resizePopup, h),
+    resolvePeople: (q, source) => ipcRenderer.invoke(IPC.resolvePeople, q, source),
+    createMeeting: (input, source) => ipcRenderer.invoke(IPC.createMeeting, input, source),
+    openCreateMeeting: (prefill) => ipcRenderer.invoke(IPC.openCreateMeeting, prefill),
+    getCreatePrefill: () => ipcRenderer.invoke(IPC.getCreatePrefill),
+    onCreatePrefill: (cb) => subscribe(IPC.createPrefill, cb),
+    getMeetingExtras: (a, id) => ipcRenderer.invoke(IPC.getMeetingExtras, a, id),
+    saveMeetingExtras: (a, id, m, base) =>
+        ipcRenderer.invoke(IPC.saveMeetingExtras, a, id, m, base),
+    saveExtraPreferences: (a, p) => ipcRenderer.invoke(IPC.saveExtraPreferences, a, p),
+    getExtraHistory: (a) => ipcRenderer.invoke(IPC.getExtraHistory, a),
+    hideMini: () => ipcRenderer.invoke(IPC.hideMini),
+    openEditMeeting: (id) => ipcRenderer.invoke(IPC.openEditMeeting, id),
+    editMeeting: (input, expectedChangeKey) =>
+        ipcRenderer.invoke(IPC.editMeeting, input, expectedChangeKey),
+    cancelMeeting: (id) => ipcRenderer.invoke(IPC.cancelMeeting, id),
+    openWelcome: () => ipcRenderer.invoke(IPC.openWelcome),
+    finishWelcome: (openSettings) => ipcRenderer.invoke(IPC.finishWelcome, openSettings),
+    pauseHotkeys: (paused) => ipcRenderer.invoke(IPC.pauseHotkeys, paused),
+    getFrequent: () => ipcRenderer.invoke(IPC.getFrequent),
+    forgetFrequent: () => ipcRenderer.invoke(IPC.forgetFrequent),
+};
+
+contextBridge.exposeInMainWorld('owa', api);

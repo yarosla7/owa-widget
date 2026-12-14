@@ -1,0 +1,332 @@
+import SwiftUI
+import UserNotifications
+import AppKit
+
+@main
+struct OWAWidgetApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
+    // Using property-initializer syntax so SwiftUI evaluates each expression exactly once,
+    // regardless of how many times the App struct is re-instantiated during startup.
+    // With the old pattern (_foo = StateObject(wrappedValue: Foo()) inside an explicit init()),
+    // SwiftUI can call init() multiple times, each creating a live CalendarService + background
+    // tasks — causing duplicate reminder panels.
+    @StateObject private var localizationService = LocalizationService(resourceBundle: .main)
+    @StateObject private var calendarService = CalendarService()
+    @StateObject private var sample = CalendarService.demo(SampleCalendar(russian: LocalizationService().effectiveLanguageCode == "ru"))
+    @State private var demoRequested = false
+    @State private var windowRequest = PlannerWindowRequest()
+    private var showingSample: Bool { calendarService.accounts.isEmpty || demoRequested }
+    @StateObject private var updateCheckService = UpdateCheckService(createUpdater: false)
+    @StateObject private var appearanceService = AppearanceService()
+
+    // Static: one delegate instance survives across App struct re-evaluations.
+    private static let notificationDelegate = AppNotificationDelegate()
+
+    init() {
+        DiagnosticLog.event("App init")
+        UNUserNotificationCenter.current().delegate = Self.notificationDelegate
+        configureAppIcon()
+    }
+
+    var body: some Scene {
+        MenuBarExtra {
+            PopoverView(demoMode: showingSample, hasLiveAccount: !calendarService.accounts.isEmpty,
+                        switchDemo: { demoRequested = $0 }, setWindowRequest: { windowRequest = $0 })
+                .id(showingSample)
+                .environmentObject(showingSample ? sample : calendarService)
+                .environmentObject(localizationService)
+                .environmentObject(updateCheckService)
+                .environmentObject(appearanceService)
+                .environment(\.locale, localizationService.locale)
+                .onAppear {
+                    setupNotificationDelegate()
+                    syncLocalization()
+                }
+                .onChange(of: localizationService.selectedLanguage) { _ in
+                    syncLocalization()
+                }
+        } label: {
+            MenuBarLabelView(demoMode: showingSample, switchDemo: { demoRequested = $0 },
+                             setWindowRequest: { windowRequest = $0 })
+                .environmentObject(calendarService)
+                .environmentObject(localizationService)
+                .environment(\.locale, localizationService.locale)
+                .onAppear {
+                    syncLocalization()
+                    appearanceService.applyOnLaunch()
+                    setupGlobalHotkeyJoin()
+                }
+        }
+        .menuBarExtraStyle(.window)
+
+        Window("OWA Planner", id: "planner") {
+            PlannerWindow(service: windowRequest.demo ? sample : calendarService, request: windowRequest)
+                .id(windowRequest.id)
+                .environmentObject(localizationService)
+                .environment(\.locale, localizationService.locale)
+                .onAppear {
+                    AppDelegate.plannerVisible = true
+                    AppDelegate.updateActivationPolicy()
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                .onDisappear {
+                    AppDelegate.plannerVisible = false
+                    AppDelegate.updateActivationPolicy()
+                }
+        }
+        .defaultSize(width: 1040, height: 760)
+        .defaultPosition(.center)
+
+        Window(localizationService.tr("window.create.meeting.title"), id: "create-meeting") {
+            Group {
+                if let account = calendarService.accounts.first {
+                    CreateMeetingView(calendarService: calendarService, accountID: account.id)
+                        .environmentObject(localizationService)
+                        .environmentObject(appearanceService)
+                        .environment(\.locale, localizationService.locale)
+                }
+            }
+            .onAppear {
+                DiagnosticLog.event("Window create-meeting appeared")
+                AppDelegate.createMeetingWindowVisible = true
+                AppDelegate.updateActivationPolicy()
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            .onDisappear {
+                AppDelegate.createMeetingWindowVisible = false
+                AppDelegate.updateActivationPolicy()
+            }
+        }
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 900, height: 680)
+        .defaultPosition(.center)
+
+        Window(localizationService.copy("Рабочее время", "Workload"), id: "analytics") {
+            AnalyticsView()
+                .environmentObject(calendarService)
+                .environmentObject(localizationService)
+                .onAppear {
+                    AppDelegate.analyticsVisible = true
+                    AppDelegate.updateActivationPolicy()
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                .onDisappear {
+                    AppDelegate.analyticsVisible = false
+                    AppDelegate.updateActivationPolicy()
+                }
+        }
+        .defaultSize(width: 780, height: 750)
+        .defaultPosition(.center)
+
+        Window(localizationService.tr("window.settings.title"), id: "settings") {
+            SettingsView(calendarService: calendarService)
+                .environmentObject(localizationService)
+                .environmentObject(updateCheckService)
+                .environmentObject(appearanceService)
+                .environment(\.locale, localizationService.locale)
+                .frame(minWidth: 480, minHeight: 360)
+                .onAppear {
+                    DiagnosticLog.event("Window settings appeared")
+                    syncLocalization()
+                    AppDelegate.settingsWindowVisible = true
+                    AppDelegate.updateActivationPolicy()
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                .onDisappear {
+                    AppDelegate.settingsWindowVisible = false
+                    AppDelegate.updateActivationPolicy()
+                }
+                .onChange(of: localizationService.selectedLanguage) { _ in
+                    syncLocalization()
+                }
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+
+    }
+
+    /// Wires the notification delegate to the live CalendarService owned by SwiftUI.
+    /// Called from onAppear so it runs after @StateObject is fully initialised.
+    private func setupNotificationDelegate() {
+        Self.notificationDelegate.onJoinFromNotification = { [calendarService] item in
+            calendarService.openJoinURL(for: item, source: .reminderNotification)
+            PostJoinDismissController.shared.dismissAfterJoin(context: .notificationAction)
+        }
+    }
+
+    private func syncLocalization() {
+        calendarService.setNotificationLocalization(localizationService.notificationLocalization)
+    }
+
+    private func setupGlobalHotkeyJoin() {
+        GlobalHotkeyJoinService.shared.start(calendarService: calendarService)
+    }
+
+    private func configureAppIcon() {
+        if let icon = NSImage(named: "AppIcon") ?? NSImage(named: "AppIcon.icns") {
+            NSApplication.shared.applicationIconImage = icon
+        }
+    }
+}
+
+// MARK: - App delegate
+
+/// Brings the create-meeting window to the front when the app is activated via Cmd+Tab.
+/// Needed because dynamic setActivationPolicy(.regular) from LSUIElement doesn't
+/// automatically raise windows on activation.
+///
+/// IMPORTANT: this must NOT touch any other window (e.g. the settings window).
+/// applicationDidBecomeActive fires during SwiftUI's window-construction phase when a
+/// new Window scene mounts; calling makeKeyAndOrderFront on a half-constructed window
+/// reliably crashes on macOS Sequoia (15.x). The settings window also flips the app to
+/// `.regular` while it's open (so it shows in the Dock and is reachable via Cmd+Tab), but
+/// it does NOT need an explicit raise: a regular app's main window is brought forward by
+/// the system on activation. So we scope this raise strictly to create-meeting via a flag
+/// set in its onAppear/onDisappear plus an identifier check as a belt-and-suspenders guard,
+/// which also keeps us off the half-constructed settings window during its mount.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Flipped to `true` while the create-meeting window is on screen.
+    /// Mutated from SwiftUI onAppear/onDisappear (main thread). Read from
+    /// applicationDidBecomeActive (main thread). Single-thread access only.
+    nonisolated(unsafe) static var plannerVisible = false
+    nonisolated(unsafe) static var analyticsVisible = false
+    nonisolated(unsafe) static var createMeetingWindowVisible = false
+
+    /// Flipped to `true` while the settings window is on screen.
+    /// Same single-thread (main) access contract as `createMeetingWindowVisible`.
+    nonisolated(unsafe) static var settingsWindowVisible = false
+
+    /// Shows the app in the Dock (`.regular`) while any normal window is on screen,
+    /// and hides it back to a pure menu-bar agent (`.accessory`) once they all close.
+    /// Computed from the union of window-visibility flags so closing one window while
+    /// another stays open doesn't prematurely drop the Dock icon.
+    @MainActor static func updateActivationPolicy() {
+        let shouldShowInDock = createMeetingWindowVisible || settingsWindowVisible || analyticsVisible || plannerVisible
+        NSApp.setActivationPolicy(shouldShowInDock ? .regular : .accessory)
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        let createMeetingVisible = AppDelegate.createMeetingWindowVisible
+        DiagnosticLog.event(
+            "AppDelegate.applicationDidBecomeActive createMeetingVisible=\(createMeetingVisible)"
+        )
+        guard createMeetingVisible else { return }
+        NSApp.windows
+            .filter {
+                AppDelegate.shouldRaiseWindow(
+                    createMeetingVisible: createMeetingVisible,
+                    identifier: $0.identifier?.rawValue,
+                    canBecomeMain: $0.canBecomeMain,
+                    isPanel: $0 is NSPanel,
+                    isVisible: $0.isVisible
+                )
+            }
+            .forEach { $0.makeKeyAndOrderFront(nil) }
+    }
+
+    /// Pure predicate deciding whether a given AppKit window should be raised on
+    /// `applicationDidBecomeActive`. Extracted from the inline filter so the branching
+    /// can be unit-tested without instantiating real `NSWindow` objects.
+    ///
+    /// The rules, in order:
+    ///   1. If the create-meeting window is not currently on screen — never raise anything.
+    ///      Settings and any other window stay where they are.
+    ///   2. The candidate window must be a normal main window (not a panel, popover or
+    ///      utility window) and currently visible. Raising a half-constructed or hidden
+    ///      window is what crashed v1.0.37 on Sequoia.
+    ///   3. The candidate window must be the create-meeting window specifically,
+    ///      identified by `Window(id:)` matching `"create-meeting"`. We match by
+    ///      `contains` because SwiftUI may decorate the raw identifier with suffixes
+    ///      (e.g. `"create-meeting-AppWindow-1"`) and the exact format isn't a stable
+    ///      contract across macOS versions.
+    static func shouldRaiseWindow(
+        createMeetingVisible: Bool,
+        identifier: String?,
+        canBecomeMain: Bool,
+        isPanel: Bool,
+        isVisible: Bool
+    ) -> Bool {
+        guard createMeetingVisible else { return false }
+        guard canBecomeMain, !isPanel, isVisible else { return false }
+        guard let identifier, identifier.contains("create-meeting") else { return false }
+        return true
+    }
+}
+
+// MARK: - Notification delegate
+
+final class AppNotificationDelegate: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    var onJoinFromNotification: ((MeetingReminderItem) -> Void)?
+
+    // Called when user taps a notification or its action button
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        defer { completionHandler() }
+        let handled = removeDeliveredForJoinAction(
+            actionIdentifier: response.actionIdentifier,
+            requestIdentifier: response.notification.request.identifier,
+            removeDelivered: { ids in
+                center.removeDeliveredNotifications(withIdentifiers: ids)
+            }
+        )
+        guard handled else { return }
+
+        let userInfo = response.notification.request.content.userInfo
+        if let items = Self.decodeItems(from: userInfo), !items.isEmpty {
+            DispatchQueue.main.async {
+                if items.count == 1, let item = items.first {
+                    self.onJoinFromNotification?(item)
+                    return
+                }
+                MeetingJoinSelectionController.shared.present(items: items) { selected in
+                    self.onJoinFromNotification?(selected)
+                }
+            }
+            return
+        }
+
+        if let urlString = userInfo["joinURL"] as? String,
+           let url = URL(string: urlString) {
+            DispatchQueue.main.async {
+                guard MeetingURLOpener.open(url) else { return }
+                PostJoinDismissController.shared.dismissAfterJoin(context: .notificationAction)
+            }
+        }
+    }
+
+    // Show banner even when app is frontmost
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound])
+    }
+
+    static func decodeItems(from userInfo: [AnyHashable: Any]) -> [MeetingReminderItem]? {
+        guard let raw = userInfo[NotificationService.itemsUserInfoKey] as? String,
+              let data = raw.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode([MeetingReminderItem].self, from: data)
+    }
+
+    @discardableResult
+    func removeDeliveredForJoinAction(
+        actionIdentifier: String,
+        requestIdentifier: String,
+        removeDelivered: ([String]) -> Void
+    ) -> Bool {
+        guard actionIdentifier == NotificationService.actionID ||
+              actionIdentifier == UNNotificationDefaultActionIdentifier
+        else { return false }
+
+        // Ensure the clicked notification is removed from Notification Center.
+        // Without this, macOS may keep the delivered banner visible after Join.
+        removeDelivered([requestIdentifier])
+
+        return true
+    }
+}
