@@ -1,7 +1,8 @@
 name: Windows release checks
 on:
   push:
-    branches: [release/windows-signed]
+    branches: [main]
+    paths: ['windows/**']
   workflow_dispatch:
 permissions:
   contents: read
