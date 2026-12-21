@@ -55,6 +55,7 @@ struct ScheduleReader<Content: View>: View {
 }
 
 struct CalendarOverview: View {
+    var counters = PlannerCounters()
     @EnvironmentObject private var l: LocalizationService
     @AppStorage("planner.tint") private var tint = PlannerTint.blue.rawValue
     let section: PlannerSection
@@ -102,7 +103,10 @@ struct CalendarOverview: View {
             HStack(spacing: 16) {
                 Label(weekly ? l.copy("Встречи", "Meetings") : l.copy("Загрузка с 09 до 18", "Load from 9 to 18"), systemImage: "square.fill").foregroundStyle(color)
                 if weekly { Label("Focus Time", systemImage: "scope").foregroundStyle(.green) }
-                Label(l.copy("Пересечения", "Conflicts"), systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                if counters.overlaps {
+                    Label(l.copy("Пересечения встреч", "Overlapping meetings"), systemImage: "rectangle.on.rectangle")
+                        .foregroundStyle(.orange)
+                }
                 Spacer()
                 Text(l.copy("Выберите день, чтобы открыть расписание", "Select a day to see its schedule")).foregroundStyle(.secondary)
             }.font(.callout)
@@ -140,7 +144,11 @@ struct CalendarOverview: View {
                 HStack(spacing: 4) {
                     Text(String(cal.component(.day, from: day.date))).font(.headline)
                     Spacer(minLength: 0)
-                    if !day.conflicts.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red) }
+                    if counters.overlaps && !day.conflicts.isEmpty {
+                        Image(systemName: "rectangle.on.rectangle").foregroundStyle(.orange)
+                            .help(l.copy("Встречи пересекаются по времени", "Meetings overlap in time"))
+                            .accessibilityLabel(l.copy("Пересечения встреч", "Overlapping meetings"))
+                    }
                 }
                 if day.hasDayBlock {
                     Text(l.copy("Весь день", "All day"))
@@ -235,7 +243,7 @@ struct CalendarOverview: View {
 
     private func weekCard(_ item: HourSlotMeetingItem, day: Workday, height: CGFloat, width: CGFloat) -> some View {
         let event = item.event
-        let accent = item.laneCount > 1 ? Color.red : event.title == "Focus Time" ? .green : color
+        let accent = counters.overlaps && item.laneCount > 1 ? Color.orange : event.title == "Focus Time" ? .green : color
         let time = Self.intervalLabel(event, calendar: cal)
         return Button { openDay(day.date, event) } label: {
             VStack(alignment: .leading, spacing: 1) {

@@ -280,6 +280,7 @@ private struct MeetingAttendeesView: View {
     @EnvironmentObject private var localization: LocalizationService
 
     /// `nil` = follow the automatic policy; set once the user clicks the header.
+    @AppStorage("planner.attendeeCount") private var attendeeCount = false
     @State private var expandOverride: Bool?
 
     var body: some View {
@@ -342,7 +343,7 @@ private struct MeetingAttendeesView: View {
     }
 
     /// Clickable header: on a 200-person invite the roster otherwise buries the agenda, so a large
-    /// list starts folded and the count alone stays visible.
+    /// list starts folded. The count is optional even when the roster is collapsed.
     private func header(count: Int, isExpanded: Bool) -> some View {
         Button {
             expandOverride = !isExpanded
@@ -351,8 +352,9 @@ private struct MeetingAttendeesView: View {
                 Image(systemName: "person.2")
                     .frame(width: 16)
                 Text(localization.tr("meeting.attendees.title"))
-                Text("\(count)")
-                    .foregroundStyle(.tertiary)
+                if attendeeCount {
+                    Text("\(count)").foregroundStyle(.tertiary)
+                }
                 Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.tertiary)
@@ -364,7 +366,7 @@ private struct MeetingAttendeesView: View {
         .buttonStyle(.plain)
         .help(localization.tr(isExpanded ? "meeting.attendees.collapse" : "meeting.attendees.expand"))
         .accessibilityLabel(localization.tr(isExpanded ? "meeting.attendees.collapse" : "meeting.attendees.expand"))
-        .accessibilityValue("\(count)")
+        .accessibilityValue(attendeeCount ? "\(count)" : "")
     }
 
     @ViewBuilder
@@ -515,8 +517,8 @@ private struct MeetingDetailActionsView: View {
                 }
             }
 
-            if !event.isOrganizer && event.responseType != .organizer && event.changeKey != nil {
-                RSVPActionsView(event: event)
+            if !event.isOrganizer && event.responseType != .organizer && !event.isEffectivelyCancelled && event.changeKey != nil {
+                RSVPActionsView(event: event).id(event.calendarKey)
             }
         }
     }
@@ -527,11 +529,12 @@ private struct RSVPActionsView: View {
     @EnvironmentObject private var calendarService: CalendarService
     @EnvironmentObject private var localization: LocalizationService
 
+    @State private var proposedStart: Date?
     @State private var sendingAction: MeetingResponseAction? = nil
     @State private var feedbackState: FeedbackState = .none
 
     private enum FeedbackState: Equatable {
-        case none, success, failure(String)
+        case none, success(String), failure(String)
     }
 
     private struct RSVPOption {
@@ -556,14 +559,51 @@ private struct RSVPActionsView: View {
                 }
             }
 
+            if !calendarService.isDemo {
+                if event.isRecurring == true || event.isAllDay {
+                    Text(localization.copy("Для серии или события на весь день проверьте доступные действия в Outlook.", "For a series or all-day event, check available actions in Outlook.")).font(.caption)
+                } else if let start = proposedStart {
+                    let slot = DateInterval(start: start, duration: max(0, event.duration))
+                    DatePicker(localization.copy("Начало", "Start"), selection: Binding(
+                        get: { start }, set: { proposedStart = $0 }),
+                        displayedComponents: [.date, .hourAndMinute])
+                        .environment(\.timeZone, AppTimeZone.zone)
+                    Text(localization.span(slot) + " · " + AppTimeZone.shortLabel).monospacedDigit()
+                    if calendarService.events.contains(where: {
+                        $0.calendarKey != event.calendarKey && Workday.active($0) &&
+                        $0.startDate < slot.end && $0.endDate > slot.start
+                    }) {
+                        Label(localization.copy("В это время есть другая встреча", "Another meeting overlaps"), systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    }
+                    Text(localization.copy("Организатор получит предложение и ответ «Под вопросом». Время изменится только после согласования.", "The organizer will receive a tentative reply and your proposal. The meeting stays at its current time until accepted.")).font(.caption).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button(localization.copy("Отправить предложение", "Send proposal")) {
+                            if let option = options.first(where: { $0.action == .tentative }) {
+                                send(option, proposal: slot)
+                            }
+                        }.buttonStyle(.borderless).disabled(start <= Date() || start == event.startDate || slot.duration <= 0 || slot.duration > 43200 || sendingAction != nil)
+                        Button(localization.copy("Отмена", "Cancel")) { proposedStart = nil }
+                            .disabled(sendingAction != nil)
+                    }
+                } else {
+                    Button(localization.copy("Предложить другое время", "Propose new time")) {
+                        proposedStart = event.startDate.addingTimeInterval(1800)
+                        feedbackState = .none
+                    }.buttonStyle(.borderless).disabled(sendingAction != nil)
+                }
+                if let url = calendarService.outlookURL(for: event.accountID) {
+                    Link(localization.copy("Открыть Outlook", "Open Outlook"), destination: url).font(.caption)
+                }
+            }
+
             switch feedbackState {
             case .none:
                 EmptyView()
-            case .success:
-                Label(localization.tr("meeting.rsvp.response.sent"), systemImage: "checkmark.circle.fill")
+            case .success(let message):
+                Label(message, systemImage: "checkmark.circle.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(.green)
-                    .accessibilityLabel(localization.tr("meeting.rsvp.response.sent"))
+                    .accessibilityLabel(message)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             case .failure(let message):
                 Label(message, systemImage: "exclamationmark.circle.fill")
@@ -582,7 +622,7 @@ private struct RSVPActionsView: View {
     private func rsvpButton(for option: RSVPOption) -> some View {
         let isActive = event.responseType == option.responseType
         let isSending = sendingAction == option.action
-        let isDisabled = sendingAction != nil
+        let isDisabled = sendingAction != nil || isActive || proposedStart != nil
 
         Button {
             send(option)
@@ -614,33 +654,49 @@ private struct RSVPActionsView: View {
             }
             .opacity(isDisabled && !isSending ? 0.5 : 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.borderless)
         .disabled(isDisabled)
         .help(localization.tr(option.labelKey))
         .accessibilityLabel(localization.tr(option.labelKey))
     }
 
-    private func send(_ option: RSVPOption) {
+    private func send(_ option: RSVPOption, proposal: DateInterval? = nil) {
         guard sendingAction == nil else { return }
         sendingAction = option.action
         feedbackState = .none
 
         Task {
             do {
-                try await calendarService.respondToMeeting(event, action: option.action)
-                feedbackState = .success
+                try await calendarService.respondToMeeting(event, action: option.action, proposal: proposal)
+                proposedStart = nil
+                feedbackState = .success(proposal == nil ? localization.tr("meeting.rsvp.response.sent") :
+                    localization.copy("Предложение отправлено. Встреча пока не перенесена.", "Proposal sent. The meeting has not moved yet."))
                 try? await Task.sleep(for: .seconds(2))
                 feedbackState = .none
             } catch {
                 feedbackState = .failure(rsvpFailureMessage(for: error))
-                try? await Task.sleep(for: .seconds(5))
-                feedbackState = .none
+                DiagnosticLog.event("Calendar action not confirmed")
             }
             sendingAction = nil
         }
     }
 
     private func rsvpFailureMessage(for error: Error) -> String {
+        switch error {
+        case CalendarService.ReplyProblem.changed:
+            return localization.copy("Встреча изменилась. Откройте её заново.", "The meeting changed. Reopen it before replying.")
+        case CalendarService.ReplyProblem.pending:
+            return localization.copy("Такой ответ уже выбран или отправляется.", "This response is selected or pending.")
+        case CalendarService.ReplyProblem.unconfirmed:
+            return localization.copy("Ответ не подтверждён. Проверьте встречу в Outlook перед повтором.", "Unconfirmed. Check Outlook before retrying.")
+        case OWAError.httpError(404, "EWS CreateItem"):
+            return localization.copy("Служба EWS не найдена (404). Проверьте встречу в Outlook.", "EWS endpoint not found (404). Check Outlook.")
+        case OWAError.ewsError("ErrorStaleObject"), OWAError.ewsError("ErrorIrresolvableConflict"):
+            return localization.copy("Встреча изменилась. Обновите календарь.", "Meeting changed. Refresh the calendar.")
+        case OWAError.ewsError, OWAError.httpError(403, _), CalendarService.ReplyProblem.unavailable:
+            return localization.copy("Exchange не разрешил действие. Проверьте права и возможность переноса в Outlook.", "Action unavailable. Check permissions and proposal options in Outlook.")
+        default: break
+        }
         if let calendarError = error as? CalendarProviderError, case .notSupported = calendarError {
             return localization.tr("meeting.rsvp.error.provider.not.supported")
         }

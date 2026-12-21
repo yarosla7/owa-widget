@@ -22,12 +22,27 @@ actor TestCalendar: CalendarProvider {
     nonisolated let account = CalendarAccount(displayName: "Example", serverURL: "https://example.invalid", email: "example@example.invalid")
     var rows: [CalendarEvent] = []
     var writes = 0
-    enum Mode { case normal, failBeforeWrite, lostReply, lostWithoutSave, incomplete }
+    enum Mode { case normal, failBeforeWrite, lostReply, lostWithoutSave, incomplete, missing, endpoint404, denied }
     var mode: Mode = .normal
+    var replies = 0
+    var reads = 0
+    var proposed: DateInterval?
+    func respondToMeeting(_ item: CalendarEvent, action: MeetingResponseAction) async throws {
+        replies += 1
+        if mode == .denied { throw OWAError.ewsError("ErrorAccessDenied") }
+        if mode == .endpoint404 { throw OWAError.httpError(404, "EWS CreateItem") }
+        if mode == .missing { return }
+        rows = action == .decline ? [] : [item.withResponseType(action == .accept ? .accepted : .tentative)]
+    }
+    func proposeTime(_ item: CalendarEvent, interval: DateInterval) async throws {
+        proposed = interval
+        try await respondToMeeting(item, action: .tentative)
+    }
     func configure(_ next: Mode) { mode = next }
     func setEvents(_ events: [CalendarEvent]) { rows = events }
     func validateCredentials() async throws {}
     func fetchEvents(from start: Date, to end: Date) async throws -> [CalendarEvent] {
+        reads += 1
         if mode == .incomplete {
             _ = try OWAServiceResponse.calendarItems(from: Data(#"{"Body":{"Items":[],"MoreAvailable":true}}"#.utf8))
         }
@@ -38,7 +53,10 @@ actor TestCalendar: CalendarProvider {
                        requiredAttendees: [ResolvedAttendee], optionalAttendees: [ResolvedAttendee]) async throws {
         precondition(requiredAttendees.isEmpty && optionalAttendees.isEmpty && location.isEmpty && title == "Focus Time")
         writes += 1
-        if mode == .lostReply {
+        if mode == .endpoint404 { throw OWAError.httpError(404, "EWS CreateItem") }
+        if mode == .denied { throw OWAError.ewsError("ErrorAccessDenied") }
+        if mode == .missing { return }
+        if mode == .normal || mode == .lostReply {
             rows.append(CalendarEvent(id: "accepted", title: title, startDate: start, endDate: end,
                 location: nil, bodyPreview: nil, joinURL: nil, platform: .generic,
                 isAllDay: false, organizer: nil, accountID: account.id, isOrganizer: true))
@@ -60,6 +78,7 @@ actor TestNotifications: NotificationServicing {
 @main
 struct PlannerChecks {
     @MainActor static func main() async throws {
+        _ = NSApplication.shared
         var count = 0
         func check(_ test: Bool, _ why: String) {
             precondition(test, why)
@@ -121,6 +140,60 @@ struct PlannerChecks {
         let lanes = TimelineMeetingLayout.makeHourSlots(events: [one, otherAccount], sectionDate: monday, calendar: cal).flatMap(\.items)
         check(CalendarOverview.intervalLabel(one, calendar: cal) == "08:00–11:00", "full interval on parallel cards")
         check(Set(lanes.map(\.laneIndex)) == [0, 1], "collision across accounts")
+        func grid(_ events: [CalendarEvent], popup: Bool = true) -> DayGrid {
+            let slots = TimelineMeetingLayout.makeHourSlots(events: events, sectionDate: monday, calendar: cal)
+            return DayGrid(items: slots.flatMap(\.items), start: at(9), end: at(18), popup: popup)
+        }
+        func fullDay(_ events: [CalendarEvent], _ popup: Bool = true) -> DayGrid {
+            let slots = TimelineMeetingLayout.makeHourSlots(events: events, sectionDate: monday, calendar: cal)
+            return DayGrid(items: slots.flatMap(\.items), start: monday, end: at(24), popup: popup)
+        }
+        let ignored = [event("all", 0, 24, allDay: true), event("no", 7, 9, declined: true),
+                       event("cancel", 8, 10, cancelled: true)]
+        let emptyOpening = fullDay(ignored).opening(now: at(7), calendar: cal)
+        check(emptyOpening.meeting == nil && emptyOpening.offset == 540, "empty day waits at 09:00 for real events")
+        for popup in [true, false] {
+            let morning = fullDay(ignored + [intervalEvent(45), intervalEvent(180)], popup)
+            let first = morning.opening(now: at(7), calendar: cal)
+            check(first.meeting == at(9, 45) && first.offset == morning.y(at(8, 45)), "first daily with one hour of context")
+            check(morning.opening(now: at(10), calendar: cal).meeting == at(9, 45), "prioritize ongoing")
+            check(morning.opening(now: at(10, 15), calendar: cal).meeting == at(12), "finished boundary")
+            check(morning.opening(now: at(22), calendar: cal).meeting == at(12), "last meeting after work")
+            check(morning.opening(now: at(-3), calendar: cal).meeting == at(9, 45), "tomorrow first event")
+            check(morning.opening(now: at(28), calendar: cal).meeting == at(9, 45), "past day opens at first event")
+        }
+        check(grid([intervalEvent(5)]).opening(now: at(8), calendar: cal).offset == 0, "work-hours clipped")
+        check(fullDay([event("early", 0, 1)]).opening(now: at(0), calendar: cal).offset == 0, "midnight clipped")
+        let dense = fullDay([intervalEvent(0, for: 5), intervalEvent(5, for: 5), intervalEvent(10, for: 5), intervalEvent(15)])
+        check(dense.y(at(9, 15)) - dense.opening(now: at(9, 15), calendar: cal).offset <= 100, "stretched rows keep target visible")
+        let dailies = [intervalEvent(45), intervalEvent(60, for: 15), intervalEvent(75, for: 15), intervalEvent(90)]
+        for popup in [true, false] {
+            let dayGrid = grid(dailies, popup: popup)
+            let cards = dayGrid.cards
+            check(cards.map(\.columns) == [2, 2, 1, 1], "both columns released at 10:15")
+            check(cards[0].frame(in: 320).width < cards[1].frame(in: 320).xOffset, "daily columns separated")
+            check(cards[1].height >= 63 && cards[1].top + cards[1].height < cards[2].top, "15 minute daily fits")
+            check(cards[2].top == dayGrid.y(at(10, 15)) + 1, "meeting tracks stretched grid")
+            check(dayGrid.y(at(12)) - dayGrid.y(at(11)) == 60, "unoccupied hour keeps base scale")
+        }
+        let cascade = [intervalEvent(45, for: 60), intervalEvent(60), intervalEvent(75, for: 15),
+                       intervalEvent(90), intervalEvent(120, for: 15)]
+        let stair = grid(cascade).cards
+        check(stair.map(\.depth) == [0, 1, 2, 1, nil], "popup staircase resets after overlap")
+        check(stair[3].stemStart == stair[1].top + 12, "continuous branch when returning to a shallower step")
+        check(zip(stair, stair.dropFirst()).allSatisfy { $0.top + $0.height < $1.top }, "separate steps")
+        check(grid(cascade, popup: false).cards.map(\.columns) == [3, 3, 3, 3, 1], "full window keeps columns")
+        let simultaneous = (0..<4).map { _ in
+            CalendarEvent(id: "same", title: "Test", startDate: at(10), endDate: at(10, 15),
+                          location: nil, bodyPreview: nil, joinURL: nil, platform: .generic,
+                          isAllDay: false, organizer: nil, accountID: UUID())
+        }
+        let sameStart = grid(simultaneous + [intervalEvent(75, for: 5), intervalEvent(80, for: 5)])
+        check(Set(sameStart.cards.map(\.id)).count == 6, "account-scoped card identities")
+        check(sameStart.cards.map(\.depth) == [0, 1, 2, 2, nil, nil], "bounded indentation")
+        check(zip(sameStart.cards, sameStart.cards.dropFirst()).allSatisfy { $0.top + $0.height < $1.top },
+              "equal starts and consecutive five-minute meetings never collide")
+        check(sameStart.y(at(10, 15)) - sameStart.y(at(10)) == 240, "equal starts share one interval")
         let busyRow = AttendeeAvailability(email: "", mergedFreeBusy: "00204", windowStart: at(9), intervalMinutes: 30)
         check(busyRow.status(in: DateInterval(start: at(9, 15), end: at(10))) == .free, "boundary at first busy slot")
         check(busyRow.status(in: DateInterval(start: at(9, 15), end: at(10, 1))) == .busy, "one minute overlap")
@@ -241,6 +314,78 @@ struct PlannerChecks {
         await provider.configure(.lostReply)
         check(await test.reserve(third, accountID: id) == .reserved, "recover stored event without retry")
         check(await provider.writes == 3, "single write after lost reply")
+        let receipt = """
+        <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" xmlns:messages="http://schemas.microsoft.com/exchange/services/2006/messages">
+        <s:Header>\(String(repeating: " ", count: 950))</s:Header><s:Body><messages:CreateItemResponse><messages:ResponseMessages>
+        <messages:CreateItemResponseMessage ResponseClass="Success"><messages:ResponseCode>NoError</messages:ResponseCode></messages:CreateItemResponseMessage>
+        </messages:ResponseMessages></messages:CreateItemResponse></s:Body></s:Envelope>
+        """
+        try EWSCreateResult.check(Data(receipt.utf8), status: 200)
+        for bad in ["<html>login</html>", String(receipt.prefix(600)), receipt.replacingOccurrences(of: "NoError", with: "ErrorAccessDenied"),
+                    receipt.replacingOccurrences(of: "Success", with: "Error")] {
+            do {
+                try EWSCreateResult.check(Data(bad.utf8), status: 200)
+                check(false, "reject unconfirmed EWS response")
+            } catch { check(true, "reject unconfirmed EWS response") }
+        }
+        let appointment = OWACreateCalendarEventPayload.createItemSOAP(title: "Focus Time", agenda: "", location: "", start: block.start, end: block.end, requiredAttendees: [])
+        check(appointment.contains("SendToNone") && !appointment.contains("Attendees") && appointment.contains("<t:ReminderIsSet>true") &&
+              appointment.range(of: "<t:ReminderIsSet>")!.lowerBound < appointment.range(of: "<t:Start>")!.lowerBound, "personal appointment schema")
+        for (action, name) in [(MeetingResponseAction.accept, "AcceptItem"), (.decline, "DeclineItem"), (.tentative, "TentativelyAcceptItem")] {
+            let when = action == .tentative ? third : nil
+            let soap = try OWACreateCalendarEventPayload.reply("item&", "ck", action, when)
+            check(soap.contains("<t:\(name)>") && soap.contains("item&amp;") && soap.contains("ChangeKey=\"ck\""), "reply schema \(name)")
+            check(soap.contains("ProposedStart") == (when != nil) && soap.contains("ProposedEnd") == (when != nil), "proposal fields")
+            let backend = TestCalendar()
+            let invitation = CalendarEvent(id: "test", title: "Test", startDate: block.start, endDate: block.end, location: nil, bodyPreview: nil,
+                joinURL: nil, platform: .generic, isAllDay: false, organizer: "Example", accountID: backend.account.id, changeKey: "v1")
+            await backend.setEvents([invitation])
+            defaults.set(try JSONEncoder().encode([backend.account]), forKey: key)
+            let client = CalendarService(providers: [backend], eventCacheStore: MemoryCalendarCache(), notificationService: TestNotifications(),
+                                         customMeetingReminders: TestReminder(), startBackgroundTasks: false)
+            await client.performSyncForTests()
+            try await client.respondToMeeting(invitation, action: action, proposal: when)
+            check(await backend.reads >= 2, "server read-back \(name)")
+            check(await backend.proposed == when, "proposal interval")
+            let verified = await backend.rows
+            check(verified == client.events && (action == .decline ? verified.isEmpty : verified.first?.responseType == (action == .accept ? .accepted : .tentative)), "verified state \(name)")
+            do {
+                try await client.respondToMeeting(invitation, action: action, proposal: when)
+                check(false, "no duplicate reply")
+            } catch { check(await backend.replies == 1, "one reply \(name)") }
+            for failure in [TestCalendar.Mode.endpoint404, .denied, .missing] {
+                let failed = TestCalendar()
+                let original = CalendarEvent(id: "test", title: "Test", startDate: block.start, endDate: block.end,
+                    location: nil, bodyPreview: nil, joinURL: nil, platform: .generic, isAllDay: false,
+                    organizer: "Example", accountID: failed.account.id, changeKey: "v1")
+                await failed.setEvents([original])
+                defaults.set(try JSONEncoder().encode([failed.account]), forKey: key)
+                let calendar = CalendarService(providers: [failed], eventCacheStore: MemoryCalendarCache(),
+                    notificationService: TestNotifications(), customMeetingReminders: TestReminder(), startBackgroundTasks: false)
+                await calendar.performSyncForTests()
+                await failed.configure(failure)
+                do {
+                    try await calendar.respondToMeeting(original, action: action, proposal: when)
+                    check(false, "unverified response \(name) \(failure)")
+                } catch {
+                    check(await failed.replies == 1, "single failed reply \(name) \(failure)")
+                    check(calendar.events.first?.responseType == original.responseType, "no optimistic mutation")
+                }
+            }
+        }
+        for mode in [TestCalendar.Mode.endpoint404, .missing, .denied] {
+            let backend = TestCalendar()
+            defaults.set(try JSONEncoder().encode([backend.account]), forKey: key)
+            let client = CalendarService(providers: [backend], eventCacheStore: MemoryCalendarCache(), notificationService: TestNotifications(),
+                                         customMeetingReminders: TestReminder(), startBackgroundTasks: false)
+            await backend.configure(mode)
+            await client.performSyncForTests()
+            let result = await client.reserve(block, accountID: backend.account.id)
+            check(result == (mode == .endpoint404 ? .endpointMissing : mode == .denied ? .denied : .unknown), "failed appointment: \(mode)")
+            check(await client.reserve(block, accountID: backend.account.id) == .pending, "repeat held")
+            check(await backend.writes == 1, "one POST only")
+        }
+        defaults.set(try JSONEncoder().encode([provider.account]), forKey: key)
         let sample = SampleCalendar(russian: true)
         let preview = CalendarService.demo(sample, notifications: TestNotifications())
         await preview.reloadDemo()
@@ -256,10 +401,15 @@ struct PlannerChecks {
         // A wide native segmented picker can move the entire VStack over the divider.
         for language in [AppLanguage.russian, .english] {
             let localization = LocalizationService(selectedLanguage: language)
-            let panel = PopoverView(demoMode: true)
+            let demoKey = "PlannerChecks.popup." + UUID().uuidString
+            let demoPrefs = UserDefaults(suiteName: demoKey)!
+            defer { demoPrefs.removePersistentDomain(forName: demoKey) }
+            var requestedWindow = false
+            let panel = PopoverView(demoMode: true, setWindowRequest: { _ in requestedWindow = true })
                 .environmentObject(preview)
                 .environmentObject(localization)
-                .environmentObject(UpdateCheckService(createUpdater: false))
+                .environmentObject(UpdateCheckService())
+                .defaultAppStorage(demoPrefs)
                 .environmentObject(AppearanceService())
                 .environment(\.locale, localization.locale)
             let panelHost = NSHostingController(rootView: panel)
@@ -279,6 +429,36 @@ struct PlannerChecks {
             check(buttons.count >= 2 && buttons[0].width > 90 && buttons[0].minX >= 10 &&
                   buttons[0].maxX < buttons[1].minX && buttons[1].maxX <= proposal.width,
                   "window and setup buttons fit in compact footer \(language)")
+            // Drive the real chart and Back buttons in an offscreen demo, with no Exchange account.
+            let demoWindow = NSWindow(contentRect: panelHost.view.bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+            demoWindow.isReleasedWhenClosed = false
+            demoWindow.contentViewController = panelHost
+            func toolbar(_ view: NSView) -> [NSButton] {
+                if let button = view as? NSButton {
+                    return button.convert(button.bounds, to: panelHost.view).minY < 34 ? [button] : []
+                }
+                return view.subviews.flatMap { toolbar($0) }
+            }
+            func layout() async throws {
+                try await Task.sleep(for: .milliseconds(120))
+                panelHost.view.layoutSubtreeIfNeeded()
+            }
+            try await layout()
+            // The default demo toolbar starts with Focus Time, then analytics.
+            let initial = toolbar(panelHost.view).sorted {
+                $0.convert($0.bounds, to: panelHost.view).minX < $1.convert($1.bounds, to: panelHost.view).minX
+            }
+            check(initial.count == 6, "demo toolbar buttons available \(language)")
+            initial[1].performClick(nil)
+            try await layout()
+            let active = toolbar(panelHost.view)
+            check(active.count == initial.count + 1 && !requestedWindow, "chart stays in popover \(language)")
+            let back = active.first { $0.convert($0.bounds, to: panelHost.view).minX < 20 }
+            check(back != nil, "inline Back button \(language)")
+            back?.performClick(nil)
+            try await layout()
+            check(toolbar(panelHost.view).count == initial.count && !requestedWindow, "Back restores calendar \(language)")
+            withExtendedLifetime(demoWindow) {}
             let request = PlannerWindowRequest(demo: true, date: next, selected: previewDay.meetings.first)
             let window = PlannerWindow(service: preview, request: request)
                 .environmentObject(localization).environment(\.locale, localization.locale)
@@ -305,10 +485,11 @@ struct PlannerChecks {
             let liveSize = liveHost.sizeThatFits(in: CGSize(width: compact.width, height: 480))
             check(!service.isDemo && liveSize.width <= compact.width && liveSize.height <= 480,
                   "inline live analytics \(language)")
-            func stripSize(pending: Bool?, conflicts: Bool?) -> CGSize {
+            func stripSize(pending: Bool?, conflicts: Bool?, summary: Bool = true) -> CGSize {
                 let key = "PlannerChecks.strip." + UUID().uuidString
                 let prefs = UserDefaults(suiteName: key)!
                 defer { prefs.removePersistentDomain(forName: key) }
+                prefs.set(summary, forKey: "planner.summary")
                 if let pending { prefs.set(pending, forKey: "planner.showUnanswered") }
                 if let conflicts { prefs.set(conflicts, forKey: "planner.showConflicts") }
                 let strip = DayStrip(day: previewDay, ready: true, now: Date(), focus: {}, select: { _ in })
@@ -321,6 +502,7 @@ struct PlannerChecks {
             let pending = stripSize(pending: true, conflicts: false)
             let conflicts = stripSize(pending: false, conflicts: true)
             let both = stripSize(pending: true, conflicts: true)
+            check(stripSize(pending: true, conflicts: true, summary: false) == hidden, "hidden summary suppresses counters \(language)")
             check(base == hidden, "daily counts are opt-in \(language)")
             check(pending.height > hidden.height && conflicts.height > hidden.height, "independent daily counts \(language)")
             check(both.width <= 350 && both.height == pending.height, "labeled counts fit on one row \(language)")

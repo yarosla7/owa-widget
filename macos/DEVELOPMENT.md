@@ -75,7 +75,7 @@ The project uses Swift 6 strict concurrency (`SWIFT_STRICT_CONCURRENCY = complet
 | `OWAWidget/Providers/OWA/OWACalendarProvider.swift` | Maps OWA response to `CalendarEvent` |
 | `OWAWidget/Services/MeetingURLDetector.swift` | Regex-based join URL detection |
 | `OWAWidget/Services/NotificationService.swift` | Local notification scheduling |
-| `OWAWidget/Services/UpdateCheckService.swift` | Sparkle update controller wrapper |
+| `OWAWidget/Services/UpdateCheckService.swift` | Manual GitHub release checks and confirmation |
 | `OWAWidget/Views/` | SwiftUI popover and settings views |
 
 ## Adding a Calendar Provider
@@ -116,52 +116,7 @@ Each version section should include RU and EN notes, with install/update guidanc
 
 ## Release Packaging
 
-To build a release archive locally:
-
-```bash
-make release-package
-```
-
-This command builds a **universal** `.build/OWAWidget.app` (Apple Silicon `arm64` + Intel `x86_64`), creates `dist/OWAWidget-v<version>-macos.zip`, EdDSA-signs it with Sparkle's `sign_update`, and emits `dist/appcast.xml`.
-
-Local dev (`make run`, `make build`) still compiles for the host architecture only for faster iteration.
-
-The signing key is read from the login Keychain entry `https://sparkle-project.org` / account `ed25519` by default, or from the `SPARKLE_ED_PRIVATE_KEY` environment variable in CI.
-
-To generate the keypair the first time:
-
-```bash
-bash scripts/generate_sparkle_keys.sh
-```
-
-The script prints:
-
-- the public key, which goes into `OWAWidget/Info.plist` as `SUPublicEDKey`;
-- the private key, which must be backed up in a password manager and added as the GitHub Actions secret `SPARKLE_ED_PRIVATE_KEY`.
-
-Losing the private key means existing clients can no longer install updates signed by a new key.
-
-## GitHub Release Flow
-
-A manual GitHub Actions workflow is available at `.github/workflows/release.yml`.
-
-1. Update `VERSION`.
-2. Update `RELEASE_NOTES.md`.
-3. Push changes to GitHub.
-4. Open **Actions -> Release -> Run workflow**.
-
-Reusing an existing version updates the same `v<version>` release tag instead of creating a new one.
-
-The workflow builds the app, creates the zip archive, signs it through Sparkle, generates `appcast.xml`, and creates or updates a GitHub Release with tag `v<version>`. Both the zip and `appcast.xml` are uploaded as release assets so `https://github.com/<owner>/<repo>/releases/latest/download/appcast.xml` resolves to the latest published update feed.
-
-The CI job requires `SPARKLE_ED_PRIVATE_KEY`. Without this secret, the workflow aborts to avoid shipping an unsigned build that installed clients would reject.
-
-## Agent Release Semantics
-
-For AI agents working in this repository:
-
-- A request like "выпусти новый релиз" means full release publication: update `VERSION`, update `RELEASE_NOTES.md`, run `make release-package`, publish with `gh release create`.
-- A request like "подготовь релиз" means prepare only: update `VERSION`, update `RELEASE_NOTES.md`, run `make release-package`, without GitHub publication unless explicitly requested.
+See [signed fork updates](../updates/README.md). Only explicit manual publication is supported.
 
 ## Contributing
 

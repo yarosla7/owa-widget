@@ -207,7 +207,7 @@ final class OWACreateItemSOAPTests: XCTestCase {
             end: referenceEnd,
             requiredAttendees: []
         )
-        XCTAssertTrue(soap.contains("<t:IsReminderSet>true</t:IsReminderSet>"))
+        XCTAssertTrue(soap.contains("<t:ReminderIsSet>true</t:ReminderIsSet>"))
         XCTAssertTrue(soap.contains("<t:ReminderMinutesBeforeStart>15</t:ReminderMinutesBeforeStart>"))
     }
 

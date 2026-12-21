@@ -251,7 +251,7 @@
         <button onclick="setLang('ru')" id="lng-ru">RU</button>
         <button onclick="setLang('en')" id="lng-en">EN</button>
       </div>
-      <a class="nav-cta" href="https://github.com/ilyabazhenov/mac-owa-widget/releases/latest">
+      <a class="nav-cta" href="https://github.com/yarosla7/owa-widget/releases">
         <span data-ru>Скачать</span><span data-en>Download</span>
       </a>
     </div>
@@ -273,10 +273,10 @@
       <p class="lede" data-ru>Ближайшие встречи из Microsoft Exchange / OWA прямо в строке меню macOS. Подключайтесь к Teams, Zoom, Webex и Google Meet в один клик.</p>
       <p class="lede" data-en>Upcoming meetings from Microsoft Exchange / OWA right in your macOS menu bar. Join Teams, Zoom, Webex and Google Meet in a single click.</p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="https://github.com/ilyabazhenov/mac-owa-widget/releases/latest">
+        <a class="btn btn-primary" href="https://github.com/yarosla7/owa-widget/releases">
           ↓ <span data-ru>Скачать для macOS</span><span data-en>Download for macOS</span>
         </a>
-        <a class="btn btn-ghost" href="https://github.com/ilyabazhenov/mac-owa-widget">
+        <a class="btn btn-ghost" href="https://github.com/yarosla7/owa-widget">
           <span data-ru>Исходный код</span><span data-en>Source code</span>
         </a>
       </div>
@@ -342,8 +342,8 @@
       <div class="feature">
         <div class="ic">🔒</div>
         <h3 data-ru>Пароли в Keychain</h3><h3 data-en>Passwords in Keychain</h3>
-        <p data-ru>Пароли хранятся только в macOS Keychain. Обновления — внутри приложения через Sparkle.</p>
-        <p data-en>Passwords are stored only in macOS Keychain. Updates ship in-app via Sparkle.</p>
+        <p data-ru>Пароли хранятся только в macOS Keychain. Обновления — внутри приложения после подтверждения.</p>
+        <p data-en>Passwords are stored only in macOS Keychain. Updates ship in-app after confirmation.</p>
       </div>
     </div>
   </div>
@@ -389,8 +389,8 @@
         <div class="num">1</div>
         <div>
           <h3 data-ru>Скачайте релиз</h3><h3 data-en>Download the release</h3>
-          <p data-ru>Откройте <a href="https://github.com/ilyabazhenov/mac-owa-widget/releases/latest" style="color:var(--accent-2)">последний релиз</a> и скачайте <code>.zip</code> для macOS.</p>
-          <p data-en>Open the <a href="https://github.com/ilyabazhenov/mac-owa-widget/releases/latest" style="color:var(--accent-2)">latest release</a> and download the macOS <code>.zip</code>.</p>
+          <p data-ru>Откройте <a href="https://github.com/yarosla7/owa-widget/releases" style="color:var(--accent-2)">последний релиз</a> и скачайте <code>.zip</code> для macOS.</p>
+          <p data-en>Open the <a href="https://github.com/yarosla7/owa-widget/releases" style="color:var(--accent-2)">latest release</a> and download the macOS <code>.zip</code>.</p>
         </div>
       </div>
       <div class="step">
@@ -404,10 +404,9 @@
       <div class="step">
         <div class="num">3</div>
         <div>
-          <h3 data-ru>Снимите quarantine</h3><h3 data-en>Remove quarantine</h3>
-          <p data-ru>Один раз при первой установке, если macOS блокирует запуск:</p>
-          <p data-en>Once on first install, if macOS blocks the launch:</p>
-          <pre><code>xattr -dr com.apple.quarantine /Applications/OWAWidget.app</code></pre>
+          <h3 data-ru>Проверьте подпись</h3><h3 data-en>Check the signature</h3>
+          <p data-ru>Если macOS блокирует приложение, остановите установку.</p>
+          <p data-en>Stop if macOS blocks the application.</p>
         </div>
       </div>
       <div class="step">
@@ -421,8 +420,8 @@
       </div>
     </div>
     <div class="install-note">
-      <span data-ru><b>Обновления автоматические.</b> Команда снятия quarantine нужна только при первой установке. Все следующие версии ставит Sparkle прямо из приложения — кнопкой «Установить».</span>
-      <span data-en class="block"><b>Updates are automatic.</b> The quarantine command is only needed on the first install. Every later version is installed by Sparkle right inside the app via the «Install» button.</span>
+      <span data-ru>Обновление из GitHub Releases требует подтверждения. Сохраняйте защиту macOS включённой.</span>
+      <span data-en>Confirm the update from GitHub Releases. Leave macOS protections enabled.</span>
     </div>
   </div>
 </section>
@@ -453,8 +452,8 @@
       </details>
       <details>
         <summary><span data-ru>Почему macOS блокирует первый запуск?</span><span data-en>Why does macOS block the first launch?</span></summary>
-        <p data-ru>Приложение распространяется без Apple Developer ID подписи, поэтому Gatekeeper помечает первый скачанный bundle как quarantined. Снимите атрибут один раз командой из шага 3.</p>
-        <p data-en class="block">The app is distributed without an Apple Developer ID signature, so Gatekeeper marks the first downloaded bundle as quarantined. Remove the attribute once with the command in step 3.</p>
+      <span data-ru>Обновление из GitHub Releases требует подтверждения. Сохраняйте защиту macOS включённой.</span>
+      <span data-en>Confirm the update from GitHub Releases. Leave macOS protections enabled.</span>
       </details>
       <details>
         <summary><span data-ru>Почему у встречи нет кнопки подключения?</span><span data-en>Why is there no Join button for a meeting?</span></summary>
@@ -474,7 +473,7 @@
       <h2 data-en>Ready to try it?</h2>
       <p data-ru>Бесплатно, с открытым кодом и автоматическими обновлениями.</p>
       <p data-en>Free, open source and self-updating.</p>
-      <a class="btn btn-primary" href="https://github.com/ilyabazhenov/mac-owa-widget/releases/latest">
+      <a class="btn btn-primary" href="https://github.com/yarosla7/owa-widget/releases">
         ↓ <span data-ru>Скачать OWA Widget</span><span data-en>Download OWA Widget</span>
       </a>
     </div>
@@ -483,12 +482,12 @@
 
 <footer>
   <div class="wrap foot-inner">
-    <div>© 2026 Ilya Bazhenov · <span data-ru>Лицензия</span><span data-en>License</span> MIT</div>
+    <div><a href="https://github.com/yarosla7"><span data-ru>Янин Я. В.</span><span data-en>Yaroslav Yanin</span></a> · <span data-ru>Лицензия</span><span data-en>License</span> MIT</div>
     <div class="foot-links">
-      <a href="https://github.com/ilyabazhenov/mac-owa-widget">GitHub</a>
-      <a href="https://github.com/ilyabazhenov/mac-owa-widget/releases/latest"><span data-ru>Релизы</span><span data-en>Releases</span></a>
-      <a href="https://github.com/ilyabazhenov/mac-owa-widget/issues"><span data-ru>Сообщить о проблеме</span><span data-en>Report an issue</span></a>
-      <a href="https://github.com/ilyabazhenov/mac-owa-widget/blob/main/DEVELOPMENT.md"><span data-ru>Разработка</span><span data-en>Development</span></a>
+      <a href="https://github.com/yarosla7/owa-widget">GitHub</a>
+      <a href="https://github.com/yarosla7/owa-widget/releases"><span data-ru>Релизы</span><span data-en>Releases</span></a>
+      <a href="https://github.com/yarosla7/owa-widget/issues"><span data-ru>Сообщить о проблеме</span><span data-en>Report an issue</span></a>
+      <a href="https://github.com/yarosla7/owa-widget/blob/main/macos/DEVELOPMENT.md"><span data-ru>Разработка</span><span data-en>Development</span></a>
     </div>
   </div>
 </footer>

@@ -42,6 +42,11 @@ actor OWACalendarProvider: CalendarProvider {
         try await client.respondToMeeting(itemId: event.id, changeKey: changeKey, action: action)
     }
 
+    func proposeTime(_ event: CalendarEvent, interval: DateInterval) async throws {
+        guard let key = event.changeKey else { throw OWAError.invalidResponse }
+        try await client.respondToMeeting(itemId: event.id, changeKey: key, action: .tentative, proposal: interval)
+    }
+
     func fetchDetails(for event: CalendarEvent) async throws -> CalendarEventDetails {
         try await client.fetchMeetingDetails(itemId: event.id, changeKey: event.changeKey)
     }

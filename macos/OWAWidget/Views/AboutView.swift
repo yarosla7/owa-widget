@@ -3,12 +3,16 @@ import SwiftUI
 struct AboutView: View {
     private let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
     private static let appIcon = NSImage(named: "AppIcon") ?? NSImage(named: "AppIcon.icns")
-    private static let authorEmailAddress = "amio.env@gmail.com"
-    private static let authorEmailURL = URL(string: "mailto:amio.env@gmail.com")!
-    private static let githubRepositoryURL = URL(string: "https://github.com/ilyabazhenov/mac-owa-widget")!
+    private static let profileURL = URL(string: "https://github.com/yarosla7")!
+    private var versionLabel: String {
+        guard let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return version }
+        return "\(version) (\(build))"
+    }
+    private static let githubRepositoryURL = URL(string: "https://github.com/yarosla7/owa-widget")!
 
     @EnvironmentObject private var localization: LocalizationService
-    @State private var isEmailHovered = false
+    @EnvironmentObject private var updater: UpdateCheckService
+    @State private var isProfileHovered = false
     @State private var isGitHubHovered = false
 
     var body: some View {
@@ -30,9 +34,20 @@ struct AboutView: View {
             Text(localization.tr("app.name"))
                 .font(.title2.bold())
 
-            Text(localization.tr("about.version", version))
+            Text(localization.tr("about.version", versionLabel))
                 .foregroundStyle(.secondary)
 
+            Button {
+                updater.installUpdate()
+            } label: {
+                Label(localization.copy("Обновить", "Update"), systemImage: "arrow.down.circle")
+            }
+            .accessibilityIdentifier("updates.install")
+            .buttonStyle(.borderless)
+            .disabled(updater.isChecking)
+            Text(updater.status.isEmpty ? "GitHub Releases · yarosla7/owa-widget" : updater.status)
+                .font(.caption).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             Divider().frame(width: 200)
 
             Text(localization.tr("about.description"))
@@ -42,13 +57,11 @@ struct AboutView: View {
                 .frame(maxWidth: 280)
 
             HStack(spacing: 6) {
-                Text("Ilya Bazhenov")
-                Text("·").foregroundStyle(.secondary)
-                Link(Self.authorEmailAddress, destination: Self.authorEmailURL)
-                    .underline(isEmailHovered)
-                    .foregroundStyle(isEmailHovered ? Color.accentColor : Color.secondary)
+                Link(localization.copy("Янин Я. В.", "Yaroslav Yanin"), destination: Self.profileURL)
+                    .underline(isProfileHovered)
+                    .foregroundStyle(isProfileHovered ? Color.accentColor : Color.secondary)
                     .onHover { hovering in
-                        isEmailHovered = hovering
+                        isProfileHovered = hovering
                     }
                 Text("·").foregroundStyle(.secondary)
                 Link(localization.tr("about.github"), destination: Self.githubRepositoryURL)

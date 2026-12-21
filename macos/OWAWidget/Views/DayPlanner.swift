@@ -43,6 +43,7 @@ struct PlannerSettings: View {
     @AppStorage("planner.search") private var search = true
     @AppStorage("planner.sync") private var sync = true
     @AppStorage("planner.add") private var add = true
+    @AppStorage("planner.attendeeCount") private var attendeeCount = false
     @AppStorage("planner.chart") private var chart = true
     @AppStorage("planner.focus") private var focus = true
     @State private var denied = false
@@ -75,10 +76,11 @@ struct PlannerSettings: View {
             if summary {
                 Toggle(l.copy("Приглашения без ответа", "Unanswered invitations"), isOn: $showUnanswered)
                 Toggle(l.copy("Пересечения встреч", "Overlapping meetings"), isOn: $showConflicts)
-                Text(l.copy("Счётчики видны в сводке дня. При создании встречи проверка занятости работает всегда.",
-                            "These counts appear in the daily overview. Scheduling checks always run when creating a meeting."))
+                Text(l.copy("Включи «Приглашения без ответа», чтобы видеть раздел «Мой ответ» в аналитике. Пересечения также видны в календаре и аналитике. Проверка занятости работает всегда.",
+                            "Invitations also show My response in analytics. Overlaps also appear in the calendar and analytics. Scheduling checks always run."))
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Toggle(l.copy("Число участников в карточке встречи", "Attendee count in meeting details"), isOn: $attendeeCount)
             Toggle(l.copy("Свободные окна от 30 минут", "Show gaps of 30 minutes or more"), isOn: $gaps)
             Toggle(l.copy("Новые приглашения, переносы и отмены", "Invitations, reschedules and cancellations"), isOn: $alerts)
                 .onChange(of: alerts) { on in
@@ -137,11 +139,11 @@ struct DayStrip: View {
     let focus: () -> Void
     let select: (CalendarEvent) -> Void
     @EnvironmentObject private var l: LocalizationService
-    @AppStorage("planner.showUnanswered") private var showUnanswered = false
-    @AppStorage("planner.showConflicts") private var showConflicts = false
+    var counters = PlannerCounters()
     @State private var expanded = false
-    private var hasUnanswered: Bool { showUnanswered && !day.unanswered.isEmpty }
-    private var hasConflicts: Bool { showConflicts && !day.conflicts.isEmpty }
+    private var hasUnanswered: Bool { counters.invitations && !day.unanswered.isEmpty }
+    private var hasConflicts: Bool { counters.overlaps && !day.conflicts.isEmpty }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
@@ -267,6 +269,14 @@ struct FocusEditor: View {
                     case .unavailable: Text(l.copy("Не удалось подтвердить свободное время. Обновите календарь и выберите окно заново.", "Could not verify availability. Refresh and choose again."))
                     case .pending: Text(l.copy("Это время уже отправлено на бронирование. Проверьте календарь через несколько минут.", "This reservation was already submitted. Check your calendar in a few minutes."))
                     case .verificationFailed: Text(l.copy("Не удалось проверить занятость. Запрос на запись не отправлен.", "Could not check availability. No booking was submitted."))
+                    case .endpointMissing, .denied:
+                        Text(result == .endpointMissing
+                            ? l.copy("Служба записи EWS недоступна по этому адресу (HTTP 404). Проверьте календарь в Outlook перед созданием события.", "EWS endpoint not found (404). Check Outlook before creating the appointment.")
+                            : l.copy("Exchange запретил запись. Проверьте права на календарь в Outlook.", "Exchange denied the write. Check calendar permissions in Outlook."))
+                        if let start { Text("Focus Time · " + l.span(DateInterval(start: start, duration: Double(minutes * 60)))).bold() }
+                        if let account, let url = service.outlookURL(for: account) {
+                            Link(l.copy("Открыть Outlook", "Open Outlook"), destination: url)
+                        }
                     case .unknown: Text(l.copy("Нет подтверждения записи. Проверьте календарь перед новой попыткой.", "Booking not confirmed. Check your calendar before retrying."))
                     }
                 } else if day.hours == nil || day.hasDayBlock {
@@ -310,8 +320,16 @@ struct FocusEditor: View {
                     } label: {
                         Text(service.bookingFocus ? l.copy("Проверяем…", "Checking…") :
                                 (service.isDemo ? l.copy("Попробовать", "Try it") : l.copy("Забронировать", "Reserve")) + (chosen.map { "  " + l.span($0) } ?? ""))
-                            .frame(maxWidth: .infinity)
-                    }.buttonStyle(.borderedProminent).controlSize(.large).disabled(chosen == nil || account == nil)
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity).padding(.vertical, 8)
+                            .foregroundStyle(.white)
+                            .background(PlannerTint.current, in: RoundedRectangle(cornerRadius: 9))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("planner.focus.reserve")
+                    .disabled(chosen == nil || account == nil)
+                    .opacity(chosen == nil || account == nil ? 0.5 : 1)
                 }
                 Spacer(minLength: 0)
             }
@@ -339,4 +357,14 @@ struct FocusEditor: View {
             }
         }
     }
+}
+
+/// Presentation only. Never use these preferences to filter the actual schedule.
+struct PlannerCounters: DynamicProperty {
+    @AppStorage("planner.summary") private var summary = true
+    @AppStorage("planner.showUnanswered") private var showUnanswered = false
+    @AppStorage("planner.showConflicts") private var showConflicts = false
+
+    var invitations: Bool { summary && showUnanswered }
+    var overlaps: Bool { summary && showConflicts }
 }

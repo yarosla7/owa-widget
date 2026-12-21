@@ -13,13 +13,7 @@
 #### Установка
 
 1. Переместите `OWAWidget.app` в `/Applications`.
-2. Снимите quarantine-атрибуты (нужно только при первой установке):
-
-```bash
-xattr -dr com.apple.quarantine /Applications/OWAWidget.app
-```
-
-3. Все последующие обновления устанавливаются автоматически через кнопку «Установить» внутри приложения.
+2. При предупреждении Gatekeeper остановите установку и проверьте подпись.
 
 ### EN
 
@@ -34,13 +28,7 @@ xattr -dr com.apple.quarantine /Applications/OWAWidget.app
 #### Installation
 
 1. Move `OWAWidget.app` to `/Applications`.
-2. Remove the quarantine attributes (only needed on the first install):
-
-```bash
-xattr -dr com.apple.quarantine /Applications/OWAWidget.app
-```
-
-3. All subsequent updates install automatically via the “Install” button inside the app.
+2. Stop if Gatekeeper blocks installation and verify the signature.
 
 ## v1.0.47 - 2026-07-06
 

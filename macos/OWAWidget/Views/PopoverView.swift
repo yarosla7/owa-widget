@@ -139,7 +139,7 @@ struct PopoverView: View {
     private func title(_ item: Action) -> String {
         switch item {
         case .focus: "Focus Time"
-        case .chart: localization.copy("Аналитика", "Analytics")
+        case .chart: localization.copy("Аналитика в виджете", "Analytics in widget")
         case .add: localization.tr("popover.new.meeting")
         case .search: localization.tr("popover.search")
         case .sync: localization.tr("popover.sync.now")
@@ -216,8 +216,12 @@ struct PopoverView: View {
                         ProgressView().controlSize(.small).frame(width: 24, height: 22)
                     } else {
                         Image(systemName: item.rawValue).frame(width: 24, height: 22)
+                            .foregroundStyle(item == .chart && showAnalytics ? PlannerTint.current : Color.primary)
+                            .background(item == .chart && showAnalytics ? PlannerTint.current.opacity(0.13) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 5))
                     }
                 }
+                .accessibilityIdentifier("planner.toolbar." + item.rawValue)
                 .help(title(item)).accessibilityLabel(title(item)).disabled(disabled(item))
             }
             Button {
@@ -230,7 +234,7 @@ struct PopoverView: View {
             .keyboardShortcut("k", modifiers: .command)
             .help(localization.copy("Команды · ⌘K", "Commands · ⌘K")).disabled(service.bookingFocus)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.borderless)
         .padding(.horizontal, contentHorizontalPadding).padding(.vertical, 7)
         .accessibilitySortPriority(selectedEvent == nil ? 1 : 0)
     }
@@ -376,7 +380,8 @@ struct PopoverView: View {
                                 contentHorizontalPadding: contentHorizontalPadding,
                                 selectedEventID: selectedEvent?.id,
                                 onSelect: selectEvent,
-                                workHoursOnly: service.isDemo
+                                workHoursOnly: service.isDemo,
+                                popup: true
                             ).id(tint)
                         }
                     }

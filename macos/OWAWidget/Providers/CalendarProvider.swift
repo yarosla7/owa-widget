@@ -5,6 +5,7 @@ import Foundation
 protocol CalendarProvider: Actor {
     nonisolated var account: CalendarAccount { get }
     func fetchEvents(from start: Date, to end: Date) async throws -> [CalendarEvent]
+    func proposeTime(_ event: CalendarEvent, interval: DateInterval) async throws
     func validateCredentials() async throws
     func respondToMeeting(_ event: CalendarEvent, action: MeetingResponseAction) async throws
     func fetchDetails(for event: CalendarEvent) async throws -> CalendarEventDetails
@@ -23,6 +24,10 @@ protocol CalendarProvider: Actor {
 }
 
 extension CalendarProvider {
+    func proposeTime(_ event: CalendarEvent, interval: DateInterval) async throws {
+        throw CalendarProviderError.notSupported
+    }
+
     func respondToMeeting(_ event: CalendarEvent, action: MeetingResponseAction) async throws {
         throw CalendarProviderError.notSupported
     }

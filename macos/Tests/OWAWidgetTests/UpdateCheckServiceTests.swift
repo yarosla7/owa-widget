@@ -74,7 +74,7 @@ final class UpdateCheckServiceTests: XCTestCase {
         XCTAssertEqual(service.availableUpdate?.publishedAt, publishedAt)
         XCTAssertEqual(
             service.availableUpdate?.releaseURL.absoluteString,
-            "https://github.com/ilyabazhenov/mac-owa-widget/releases/tag/v1.0.5"
+            "https://github.com/yarosla7/owa-widget/releases/tag/macos-v1.0.5"
         )
     }
 
@@ -123,15 +123,8 @@ final class UpdateCheckServiceTests: XCTestCase {
     }
 
     @MainActor
-    func testBridgeForwardsCallbackPayloadToService() async {
+    func testFoundUpdateIgnoresUntrustedURL() async {
         let service = makeService(currentVersion: "1.0.0")
-        let bridge = SparkleUpdaterDelegateBridge()
-        bridge.owner = service
-
-        // We only exercise the state-mutating tail of the bridge, not Sparkle itself.
-        // SPUUpdater / SUAppcastItem are not constructible without the framework's
-        // private initializers, so we drive the same code path via the service API
-        // that the bridge eventually invokes after its main-actor hop.
         service.processFoundUpdate(
             version: "1.0.7",
             fileURL: URL(string: "https://example.com/x.zip"),
@@ -150,8 +143,7 @@ final class UpdateCheckServiceTests: XCTestCase {
         let storage = defaults ?? ephemeralDefaults()
         return UpdateCheckService(
             defaults: storage,
-            appVersionOverride: currentVersion,
-            createUpdater: false
+            appVersionOverride: currentVersion
         )
     }
 

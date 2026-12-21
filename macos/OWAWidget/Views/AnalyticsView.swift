@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AnalyticsView: View {
     var compact = false
+    private var counters = PlannerCounters()
     @EnvironmentObject private var service: CalendarService
     @EnvironmentObject private var l: LocalizationService
     @AppStorage("planner.tint") private var tint = PlannerTint.blue.rawValue
@@ -105,14 +106,16 @@ struct AnalyticsView: View {
                         ranking(l.copy("Платформы", "Platforms"), report.breakdown {
                             $0.joinURL == nil ? l.copy("Без ссылки", "No link") : $0.platform.displayName
                         })
-                        ranking(l.copy("Мой ответ", "My response"), report.breakdown { event in
-                            switch event.responseType {
-                            case .accepted: return l.tr("meeting.attendees.status.accepted")
-                            case .tentative: return l.tr("meeting.attendees.status.tentative")
-                            case .organizer: return l.tr("meeting.attendees.status.organizer")
-                            default: return l.tr("meeting.attendees.status.noresponse")
-                            }
-                        })
+                        if counters.invitations {
+                            ranking(l.copy("Мой ответ", "My response"), report.breakdown { event in
+                                switch event.responseType {
+                                case .accepted: return l.tr("meeting.attendees.status.accepted")
+                                case .tentative: return l.tr("meeting.attendees.status.tentative")
+                                case .organizer: return l.tr("meeting.attendees.status.organizer")
+                                default: return l.tr("meeting.attendees.status.noresponse")
+                                }
+                            })
+                        }
                         if !service.isDemo { teamSection(report) }
                         Text(l.copy("Считаем расписание, включая будущие события. Пересечения учитываются один раз. Исключены события на весь день, отменённые, отклонённые и отмеченные как «Свободен». Focus Time входит в занятость. В разбивках время разных групп может пересекаться.",
                                     "Scheduled time includes future events. Overlaps count once. All-day, cancelled, declined and explicitly free events are excluded. Focus Time counts as busy. Breakdowns can overlap."))
@@ -159,7 +162,7 @@ struct AnalyticsView: View {
             let prior = try await service.schedule(in: earlier)
             try Task.checkCancellation()
             previous = LoadReport(earlier, events: prior, calendar: cal)
-            DiagnosticLog.event("Analytics loaded demo=\(service.isDemo) days=\(report?.days.count ?? 0)")
+            DiagnosticLog.event("Analytics loaded answers=\(counters.invitations) overlaps=\(counters.overlaps) demo=\(service.isDemo) days=\(report?.days.count ?? 0)")
         } catch {
             guard !Task.isCancelled else { return }
             failed = report == nil
@@ -184,6 +187,7 @@ struct AnalyticsView: View {
             return gaps + l.copy(". Самый длинный блок без перерыва — ", ". Longest stretch without a break — ") + l.length(r.longest) + l.copy(". Добавьте паузу.", ". Add a break.")
         }
         if r.load >= 60 { return gaps + l.copy(". Выделите время для работы до следующего планирования.", ". Reserve focus time before the next planning session.") }
+        guard counters.overlaps else { return gaps }
         return gaps + l.copy(". Пересечений · ", ". Overlaps · ") + String(r.days.reduce(0) { $0 + $1.conflicts.count })
     }
 

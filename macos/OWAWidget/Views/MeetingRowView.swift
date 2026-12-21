@@ -13,6 +13,7 @@ struct MeetingRowView: View {
     var isPast: Bool = false
     @EnvironmentObject private var calendarService: CalendarService
     @EnvironmentObject private var localization: LocalizationService
+    var counters = PlannerCounters()
     @State private var didCopy = false
 
     var body: some View {
@@ -55,7 +56,7 @@ struct MeetingRowView: View {
 
             // Platform icon + Join button
             HStack(spacing: 6) {
-                if event.responseType == .notResponded {
+                if counters.invitations && event.responseType == .notResponded {
                     Image(systemName: "questionmark.circle")
                         .font(.system(size: compact ? 11 : 12))
                         .foregroundStyle(.secondary)

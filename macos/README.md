@@ -4,7 +4,7 @@
 
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-blue)](#требования)
 [![Swift 6](https://img.shields.io/badge/Swift-6-orange)](DEVELOPMENT.md)
-[![Latest release](https://img.shields.io/github/v/release/ilyabazhenov/mac-owa-widget?label=latest%20release)](https://github.com/ilyabazhenov/mac-owa-widget/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/yarosla7/owa-widget?label=latest%20release)](https://github.com/yarosla7/owa-widget/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 **OWA Widget** показывает ближайшие встречи из Microsoft Exchange / OWA прямо в строке меню macOS и помогает подключаться к Teams, Zoom, Webex, Google Meet и другим звонкам в один клик.
@@ -18,7 +18,7 @@
 - Показывает локальные уведомления до начала встречи.
 - Поддерживает несколько Exchange / OWA аккаунтов.
 - Хранит пароли только в macOS Keychain.
-- Устанавливает последующие обновления внутри приложения через Sparkle.
+- Проверяет подпись обновления после подтверждения.
 
 ## Требования
 
@@ -30,20 +30,7 @@
 
 ## Установка
 
-1. Откройте [последний релиз](https://github.com/ilyabazhenov/mac-owa-widget/releases/latest).
-2. Скачайте `.zip` архив для macOS.
-3. Распакуйте архив и перенесите `OWAWidget.app` в `/Applications`.
-4. Если macOS блокирует первый запуск, один раз снимите quarantine-атрибут:
-
-```bash
-xattr -dr com.apple.quarantine /Applications/OWAWidget.app
-```
-
-5. Запустите приложение:
-
-```bash
-open /Applications/OWAWidget.app
-```
+Откройте [релизы форка](https://github.com/yarosla7/owa-widget/releases) и выберите стабильный тег macos-vX.Y.Z. Если подписанного архива для Mac ещё нет, дождитесь первого выпуска. Распакуйте архив и перенесите OWAWidget.app в Applications. Если система блокирует запуск, остановитесь и проверьте подпись.
 
 После запуска OWA Widget появится в строке меню. Иконки в Dock нет, приложение работает только как menu bar app.
 
@@ -68,14 +55,7 @@ https://outlook.company.com
 
 ## Обновления
 
-OWA Widget использует [Sparkle](https://sparkle-project.org) для автоматических обновлений.
-
-- После первой установки новые версии больше не нужно скачивать и распаковывать вручную.
-- Когда доступно обновление, в popover появляется кнопка **Установить**.
-- Приложение скачивает обновление, проверяет подпись, заменяет bundle и перезапускается.
-- Автопроверку обновлений можно настроить в разделе обновлений окна настроек.
-
-Команда `xattr -dr com.apple.quarantine /Applications/OWAWidget.app` нужна только при первой установке. Последующие обновления ставятся через Sparkle автоматически.
+Выберите «Настройки → О приложении → Обновить» и подтвердите версию. [Подробности проверки](../updates/README.md).
 
 ## Частые вопросы
 
@@ -93,7 +73,7 @@ OWA Widget использует [Sparkle](https://sparkle-project.org) для а
 
 **Почему macOS блокирует первый запуск?**
 
-Приложение распространяется без Apple Developer ID подписи, поэтому Gatekeeper может пометить первый скачанный bundle как quarantined. Снимите quarantine-атрибут один раз командой из раздела установки.
+Остановите установку и проверьте подпись.
 
 **Почему у встречи нет кнопки подключения?**
 
@@ -143,7 +123,7 @@ open ~/Library/Application\ Support/OWAWidget/diagnostic.log
 - Local notifications before meetings start.
 - Multiple Exchange / OWA accounts.
 - Password storage in macOS Keychain.
-- In-app automatic updates through Sparkle.
+- Manual signed updates from the fork.
 
 ### Requirements
 
@@ -155,20 +135,7 @@ open ~/Library/Application\ Support/OWAWidget/diagnostic.log
 
 ### Installation
 
-1. Open the [latest release](https://github.com/ilyabazhenov/mac-owa-widget/releases/latest).
-2. Download the macOS `.zip` archive.
-3. Extract it and move `OWAWidget.app` to `/Applications`.
-4. If macOS blocks the first launch, remove the quarantine attribute once:
-
-```bash
-xattr -dr com.apple.quarantine /Applications/OWAWidget.app
-```
-
-5. Launch the app:
-
-```bash
-open /Applications/OWAWidget.app
-```
+Choose a stable macos-vX.Y.Z tag in [fork releases](https://github.com/yarosla7/owa-widget/releases). Extract the archive and move OWAWidget.app to Applications. Stop if the system blocks the launch.
 
 OWA Widget will appear in the macOS menu bar. It has no Dock icon.
 
@@ -193,14 +160,7 @@ If Exchange is only available inside the corporate network, connect to VPN befor
 
 ### Updates
 
-OWA Widget uses [Sparkle](https://sparkle-project.org) for automatic updates.
-
-- After the first install, you do not need to download and unpack every new release manually.
-- When an update is available, the popover shows an **Install** button.
-- The app downloads, verifies, swaps the bundle, and relaunches automatically.
-- Auto-checks can be configured in **Settings -> Preferences -> Updates**.
-
-The quarantine command is required only for the first install. All later updates are installed automatically through Sparkle.
+Use Settings → About → Update and confirm the version.
 
 ### FAQ
 
@@ -218,7 +178,7 @@ The password is stored in macOS Keychain. It is not stored as plain text in repo
 
 **Why does macOS block the first launch?**
 
-The app is distributed without an Apple Developer ID signature, so Gatekeeper may mark the first downloaded bundle as quarantined. Remove the quarantine attribute once using the command above.
+Stop and check the package signature.
 
 **Why is there no Join button for a meeting?**
 

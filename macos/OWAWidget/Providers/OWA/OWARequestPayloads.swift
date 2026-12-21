@@ -347,11 +347,12 @@ enum OWACreateCalendarEventPayload {
                 <t:CalendarItem>
                   <t:Subject>\(escapeXML(title))</t:Subject>
                   \(bodyXML)
-                  \(locationXML)
+                  <t:ReminderIsSet>true</t:ReminderIsSet>
+                  <t:ReminderMinutesBeforeStart>15</t:ReminderMinutesBeforeStart>
                   <t:Start>\(fmt.string(from: start))</t:Start>
                   <t:End>\(fmt.string(from: end))</t:End>
-                  <t:IsReminderSet>true</t:IsReminderSet>
-                  <t:ReminderMinutesBeforeStart>15</t:ReminderMinutesBeforeStart>
+                  <t:LegacyFreeBusyStatus>Busy</t:LegacyFreeBusyStatus>
+                  \(locationXML)
                   \(requiredXML)
                   \(optionalXML)
                 </t:CalendarItem>
@@ -560,5 +561,82 @@ enum OWACalendarFoldersParser {
         }
 
         return []
+    }
+}
+
+extension OWACreateCalendarEventPayload {
+    static func reply(_ id: String, _ key: String, _ action: MeetingResponseAction, _ proposal: DateInterval? = nil) throws -> String {
+        guard !id.isEmpty, !key.isEmpty else { throw OWAError.invalidResponse }
+        let name = switch action {
+        case .accept: "AcceptItem"
+        case .tentative: "TentativelyAcceptItem"
+        case .decline: "DeclineItem"
+        }
+        var dates = ""
+        if let proposal {
+            guard action != .accept, proposal.duration > 0 else { throw OWAError.invalidResponse }
+            let f = ewsDateFormatter()
+            dates = "<t:ProposedStart>\(f.string(from: proposal.start))</t:ProposedStart><t:ProposedEnd>\(f.string(from: proposal.end))</t:ProposedEnd>"
+        }
+        return """
+        <?xml version="1.0" encoding="utf-8"?>
+        <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
+          xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"
+          xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">
+          <soap:Header><t:RequestServerVersion Version="Exchange2013_SP1"/></soap:Header>
+          <soap:Body><m:CreateItem MessageDisposition="SendAndSaveCopy"><m:Items>
+            <t:\(name)><t:ReferenceItemId Id="\(escapeXML(id))" ChangeKey="\(escapeXML(key))"/>\(dates)</t:\(name)>
+          </m:Items></m:CreateItem></soap:Body>
+        </soap:Envelope>
+        """
+    }
+}
+
+/// Read the entire single-item SOAP response. A login page or a truncated response is not a receipt.
+final class EWSCreateResult: NSObject, XMLParserDelegate {
+    private var success = false
+    private var messages = 0
+    private var codes = 0
+    private var collecting = false
+    private var code = ""
+    private var path: [String] = []
+    private let expected = ["Envelope", "Body", "CreateItemResponse", "ResponseMessages", "CreateItemResponseMessage"]
+    private let ns = "http://schemas.microsoft.com/exchange/services/2006/messages"
+
+    static func check(_ data: Data, status: Int) throws {
+        guard status == 200 || status == 500 else { throw OWAError.httpError(status, "EWS CreateItem") }
+        let result = EWSCreateResult()
+        let parser = XMLParser(data: data)
+        parser.shouldProcessNamespaces = true
+        parser.shouldResolveExternalEntities = false
+        parser.delegate = result
+        guard parser.parse(), result.messages == 1, result.codes == 1 else { throw OWAError.invalidResponse }
+        let name = result.code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard status == 200, result.success, name == "NoError" else {
+            guard name.hasPrefix("Error"), name.count < 90, name.allSatisfy({ $0.isLetter || $0.isNumber }) else {
+                throw OWAError.invalidResponse
+            }
+            throw OWAError.ewsError(name)
+        }
+    }
+
+    func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,
+                attributes: [String: String] = [:]) {
+        path.append(name)
+        if path == expected && namespaceURI == ns {
+            messages += 1
+            success = attributes["ResponseClass"] == "Success"
+        }
+        if path == expected + ["ResponseCode"] && namespaceURI == ns {
+            codes += 1
+            collecting = true
+        }
+    }
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        if collecting { code += string }
+    }
+    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+        collecting = false
+        if !path.isEmpty { path.removeLast() }
     }
 }

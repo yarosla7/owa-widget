@@ -453,7 +453,13 @@ final class CalendarService: ObservableObject {
         return result
     }
 
-    enum FocusResult { case reserved, unavailable, unknown, pending, verificationFailed }
+    enum FocusResult { case reserved, unavailable, unknown, pending, verificationFailed, endpointMissing, denied }
+
+    func outlookURL(for accountID: UUID) -> URL? {
+        guard !isDemo, let owner = accounts.first(where: { $0.id == accountID && $0.accountType == .owa }),
+              let base = try? OWAClient.parseBaseURL(owner.serverURL) else { return nil }
+        return base.appendingPathComponent("owa", isDirectory: true)
+    }
 
     func reserve(_ interval: DateInterval, accountID: UUID) async -> FocusResult {
         let calendar = AppTimeZone.calendar
@@ -484,20 +490,24 @@ final class CalendarService: ObservableObject {
         do {
             try await createMeeting(title: "Focus Time", agenda: "", location: "",
                                     slot: FreeSlot(start: interval.start, end: interval.end),
-                                    requiredAttendees: [], optionalAttendees: [], accountID: accountID)
-            return .reserved
+                                    requiredAttendees: [], optionalAttendees: [], accountID: accountID, refresh: false)
+        } catch OWAError.httpError(404, "EWS CreateItem") {
+            DiagnosticLog.event("Focus EWS CreateItem HTTP 404")
+            return .endpointMissing
+        } catch OWAError.httpError(403, _), OWAError.ewsError("ErrorAccessDenied") {
+            return .denied
         } catch {
-            // The server may have committed the appointment before the connection dropped.
-            // Re-read only, never re-send the write.
-            if version == generation, !syncStatus.blocksSync,
-               let rows = try? await schedule(in: day), version == generation,
-               rows.contains(where: { $0.accountID == accountID && $0.title == "Focus Time" &&
-                   $0.startDate == interval.start && $0.endDate == interval.end && Workday.active($0) }) {
-                refreshAfterWrite()
-                return .reserved
-            }
-            return .unknown
+            DiagnosticLog.event("Focus write uncertain, checking calendar")
         }
+        // Verify even a successful POST. A timed-out POST may also have committed.
+        guard version == generation, !syncStatus.blocksSync,
+              let rows = try? await schedule(in: day), version == generation else { return .unknown }
+        let matches = rows.filter { $0.accountID == accountID && $0.title == "Focus Time" &&
+            $0.startDate == interval.start && $0.endDate == interval.end && Workday.active($0) &&
+            ($0.isOrganizer || $0.responseType == .organizer) }
+        guard matches.count == 1 else { return .unknown }
+        refreshAfterWrite()
+        return .reserved
     }
 
     private func reportChanges(_ coverage: DateInterval) {
@@ -659,7 +669,8 @@ final class CalendarService: ObservableObject {
         slot: FreeSlot,
         requiredAttendees: [ResolvedAttendee],
         optionalAttendees: [ResolvedAttendee] = [],
-        accountID: UUID
+        accountID: UUID,
+        refresh: Bool = true
     ) async throws {
         guard let provider = providers.first(where: { $0.account.id == accountID }) else {
             throw OWAError.authenticationFailed("Account not found")
@@ -683,34 +694,77 @@ final class CalendarService: ObservableObject {
             applyBlockingError(error, context: "createMeeting")
             throw error
         }
-        refreshAfterWrite()
+        if refresh { refreshAfterWrite() }
     }
 
     // MARK: - Meeting response
 
-    func respondToMeeting(_ event: CalendarEvent, action: MeetingResponseAction) async throws {
-        guard let provider = providers.first(where: { $0.account.id == event.accountID }) else { return }
+    enum ReplyProblem: Error { case changed, pending, unconfirmed, unavailable }
+    private var replying = Set<String>()
+    private var recentReplies: [String: Date] = [:]
 
-        let optimisticType: MeetingResponseType
-        switch action {
-        case .accept:    optimisticType = .accepted
-        case .tentative: optimisticType = .tentative
-        case .decline:   optimisticType = .declined
+    func respondToMeeting(_ event: CalendarEvent, action: MeetingResponseAction,
+                          proposal: DateInterval? = nil) async throws {
+        guard !syncStatus.blocksSync, !event.isOrganizer, event.responseType != .organizer,
+              !event.isEffectivelyCancelled, let key = event.changeKey, !key.isEmpty,
+              let provider = providers.first(where: { $0.account.id == event.accountID }) else {
+            throw ReplyProblem.unavailable
         }
-
-        applyResponseType(optimisticType, to: event)
+        if let proposal {
+            guard action == .tentative, event.isRecurring != true, !event.isAllDay,
+                  proposal.start > Date(), proposal.duration > 0, proposal.duration <= 43200,
+                  proposal.start != event.startDate || proposal.end != event.endDate else { throw ReplyProblem.unavailable }
+        }
+        let version = generation
+        let expected: MeetingResponseType = switch action {
+        case .accept: .accepted
+        case .decline: .declined
+        case .tentative: .tentative
+        }
+        let id = event.calendarKey
+        let receipt = id + "|" + expected.rawValue + "|" + String(proposal?.start.timeIntervalSince1970 ?? 0)
+        let now = Date()
+        recentReplies = recentReplies.filter { now.timeIntervalSince($0.value) < 300 }
+        guard recentReplies[receipt] == nil, replying.insert(id).inserted else { throw ReplyProblem.pending }
+        defer { replying.remove(id) }
+        guard let current = events.first(where: { $0.calendarKey == id }), current.changeKey == key,
+              current.startDate == event.startDate, current.endDate == event.endDate, !current.isEffectivelyCancelled,
+              !current.isOrganizer, current.responseType != .organizer else { throw ReplyProblem.changed }
+        guard proposal != nil || current.responseType != expected else { throw ReplyProblem.pending }
+        recentReplies[receipt] = now
         do {
-            // RSVP runs here without a parallel TaskGroup timeout: URLSession already applies
-            // `timeoutIntervalForRequest` on the EWS request, and an extra in-process race can
-            // cancel the in-flight task and surface URLError.networkConnectionLost (-1005).
-            try await provider.respondToMeeting(event, action: action)
-            log.info("respondToMeeting succeeded eventID=\(event.id, privacy: .public)")
+            if let proposal { try await provider.proposeTime(current, interval: proposal) }
+            else { try await provider.respondToMeeting(current, action: action) }
         } catch {
-            applyResponseType(event.responseType, to: event)
+            guard generation == version else { throw CancellationError() }
             applyBlockingError(error, context: "respondToMeeting")
-            log.error("respondToMeeting failed eventID=\(event.id, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
-            throw error
+            refreshAfterWrite()
+            if let e = error as? OWAError {
+                switch e {
+                case .ewsError, .httpError(404, _), .httpError(403, _):
+                    recentReplies[receipt] = nil
+                    throw e
+                default: break
+                }
+            }
+            throw ReplyProblem.unconfirmed
         }
+        guard generation == version else { throw CancellationError() }
+        defer { if generation == version { refreshAfterWrite() } }
+        guard let fresh = try? await provider.fetchEvents(from: current.startDate, to: current.endDate),
+              generation == version else { throw ReplyProblem.unconfirmed }
+        let row = fresh.first { $0.calendarKey == id }
+        // Declined items may be removed from the calendar. Absence only counts after a valid EWS receipt.
+        if proposal != nil, current.responseType == expected, row?.changeKey == current.changeKey {
+            throw ReplyProblem.unconfirmed
+        }
+        guard row?.responseType == expected || (action == .decline && row == nil) else {
+            throw ReplyProblem.unconfirmed
+        }
+        if let index = events.firstIndex(where: { $0.calendarKey == id && $0.changeKey == key }) {
+            if let row { events[index] = row } else { events.remove(at: index) }
+        }
+        DiagnosticLog.event("Calendar reply verified action=\(expected.rawValue) proposal=\(proposal != nil)")
     }
 
     /// Lazily loads attendees and the full agenda for a meeting (one `GetCalendarEvent` request)
@@ -729,11 +783,6 @@ final class CalendarService: ObservableObject {
             events[idx] = events[idx].withDetails(details)
         }
         return details
-    }
-
-    private func applyResponseType(_ type: MeetingResponseType, to event: CalendarEvent) {
-        guard let idx = events.firstIndex(where: { $0.id == event.id && $0.accountID == event.accountID }) else { return }
-        events[idx] = events[idx].withResponseType(type)
     }
 
     /// Maps a request error onto a blocking sync status so the circuit breaker engages and
@@ -830,6 +879,7 @@ final class CalendarService: ObservableObject {
         lastCoverage = nil
         priorSchedule = nil
         reservations.removeAll()
+        recentReplies.removeAll()
         var built: [any CalendarProvider] = []
         for account in accounts {
             guard let password = try? KeychainService.load(accountID: account.id) else {
