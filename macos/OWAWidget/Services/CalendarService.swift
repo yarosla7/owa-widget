@@ -285,7 +285,7 @@ final class CalendarService: ObservableObject {
         Task { await performSync(trigger: "manual") }
     }
 
-    /// Lifts an authentication block on explicit user request (the footer "retry" action)
+    /// Lifts an authentication block on explicit user request (the toolbar refresh action)
     /// and forces an immediate sync, without requiring the user to re-enter the password.
     /// Use when the block was caused by a transient failure or an AD lockout that has since
     /// cleared. Resetting the breaker makes `performSync` bypass the auth guard for this run.

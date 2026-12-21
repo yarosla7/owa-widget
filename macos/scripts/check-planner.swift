@@ -283,6 +283,23 @@ struct PlannerChecks {
         let service = CalendarService(providers: [provider], eventCacheStore: EventCacheStore(userDefaults: UserDefaults(suiteName: "PlannerChecks.cache")!),
                                       notificationService: TestNotifications(), customMeetingReminders: TestReminder(),
                                       startBackgroundTasks: false)
+        let soundKey = "meetingReminderSound"
+        let storedSound = defaults.object(forKey: soundKey)
+        defer { defaults.set(storedSound, forKey: soundKey) }
+        defaults.removeObject(forKey: soundKey)
+        check(service.meetingReminderSound == .purr, "Purr on a fresh install")
+        defaults.set("unknown", forKey: soundKey)
+        check(service.meetingReminderSound == .purr, "invalid saved sound falls back to Purr")
+        for sound in MeetingReminderSound.allCases {
+            service.meetingReminderSound = sound
+            check(service.meetingReminderSound == sound, "retain selected sound, including silent")
+        }
+        check(SyncStatus.offlineCached("test").needsManualRetry && SyncStatus.error("test").needsManualRetry,
+              "toolbar recovery available with or without cache")
+        check(SyncStatus.authenticationRequired.needsManualRetry, "auth retry available in toolbar")
+        check(!SyncStatus.lastSynced(Date()).needsManualRetry && !SyncStatus.syncing.needsManualRetry &&
+              !SyncStatus.certificateTrustRequired(host: "example.invalid", fingerprint: "test").needsManualRetry,
+              "respect hidden toolbar action outside retry states")
         let id = provider.account.id
         var date = cal.date(byAdding: .day, value: 1, to: Date())!
         while cal.isDateInWeekend(date) { date = cal.date(byAdding: .day, value: 1, to: date)! }

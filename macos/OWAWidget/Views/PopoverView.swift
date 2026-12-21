@@ -142,7 +142,7 @@ struct PopoverView: View {
         case .chart: localization.copy("Аналитика в виджете", "Analytics in widget")
         case .add: localization.tr("popover.new.meeting")
         case .search: localization.tr("popover.search")
-        case .sync: localization.tr("popover.sync.now")
+        case .sync: localization.tr(service.syncStatus.isAuthenticationRequired ? "popover.retry.help" : "popover.sync.now")
         case .settings: localization.tr("popover.settings")
         case .demo: service.isDemo ? localization.copy("Демо в большом окне", "Demo in a large window")
                                    : localization.copy("Демо в виджете", "Demo in widget")
@@ -165,6 +165,7 @@ struct PopoverView: View {
         case .search: toggleSearch()
         case .sync:
             if service.isDemo { Task { await service.reloadDemo() } }
+            else if service.syncStatus.isAuthenticationRequired { service.retryAfterAuthBlock() }
             else { service.syncNow() }
         case .settings: openSettings()
         case .demo:
@@ -182,7 +183,7 @@ struct PopoverView: View {
             case .chart: showChart
             case .add: showAdd && !service.isDemo
             case .search: showSearch
-            case .sync: showSync
+            case .sync: showSync || service.syncStatus.needsManualRetry
             case .demo, .quit: false
             case .settings: true
             }
@@ -498,34 +499,16 @@ struct PopoverView: View {
                         Button(localization.copy("Настроить Exchange", "Connect Exchange")) { openSettings() }
                             .buttonStyle(.link).disabled(service.bookingFocus)
                     }
+                } else if service.syncStatus.isOfflineCached {
+                    let status = localization.syncStatusText(service.syncStatus, relativeTo: context.date)
+                    Image(systemName: "wifi.slash")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                        .accessibilityLabel(status)
+                        .help(status)
                 } else {
                     Text(localization.syncStatusText(service.syncStatus, relativeTo: context.date))
                         .lineLimit(1)
-                }
-
-                if service.syncStatus.isOfflineCached {
-                    Image(systemName: "wifi.slash")
-                        .font(.system(size: 9))
-                        .foregroundStyle(.orange)
-                }
-
-                // Inline retry next to the status, so the user doesn't have to find the
-                // toolbar refresh. For an auth block, route through the breaker-lifting retry
-                // (a plain sync would be skipped); otherwise a normal manual sync.
-                if service.syncStatus.isAuthenticationRequired || service.syncStatus.isOfflineCached {
-                    Button(localization.tr("popover.retry")) {
-                        if service.syncStatus.isAuthenticationRequired {
-                            service.retryAfterAuthBlock()
-                        } else {
-                            service.syncNow()
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .help(service.syncStatus.isAuthenticationRequired
-                        ? localization.tr("popover.retry.help")
-                        : localization.tr("popover.sync.now"))
                 }
 
                 Spacer(minLength: 8)
@@ -672,16 +655,6 @@ struct PopoverView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Button(localization.tr("popover.retry")) {
-                // When auth is latched, syncNow() is a no-op (the breaker guard skips it), so
-                // route through the breaker-lifting retry instead — same action as the footer.
-                if service.syncStatus.isAuthenticationRequired {
-                    service.retryAfterAuthBlock()
-                } else {
-                    service.syncNow()
-                }
-            }
-            .font(.system(size: 12))
         }
         .padding(24)
         .frame(maxWidth: .infinity)

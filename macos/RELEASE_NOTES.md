@@ -1,3 +1,37 @@
+## v1.0.49 - 2026-12-21
+
+### RU
+
+#### Что изменилось
+
+- При открытии календаря видна текущая или ближайшая встреча и примерно час перед ней. Если встречи загрузились с задержкой, виджет сам прокрутит расписание. Последующие обновления сохранят выбранную вручную позицию.
+- Две одновременные встречи показаны рядом. При трёх и более пересечениях в маленьком виджете карточки идут лесенкой. В полном окне остаются колонки.
+- Аналитика открывается в самом виджете. В настройках можно скрыть счётчики приглашений и пересечений.
+- Для синхронизации календаря используйте стрелку вверху. Если виджет показывает сохранённые встречи офлайн, внизу появляется значок перечёркнутого Wi-Fi. Подробности доступны при наведении.
+- Для напоминаний по умолчанию выбран Purr. Ранее выбранный звук и режим «Без звука» сохраняются.
+- В разделе «О приложении» появились номер сборки, ссылка на репозиторий и кнопка «Обновить». Установка новой версии требует подтверждения.
+
+#### Установка
+
+1. Для macOS 13 и новее на Apple Silicon и Intel используется единый архив `OWAWidget-v1.0.49-macos.zip`. Скачивайте его только из [GitHub Releases](https://github.com/yarosla7/owa-widget/releases) для тега `macos-v1.0.49`.
+2. При переходе с локальной сборки без ключа обновлений закройте виджет и замените `OWAWidget.app` в «Программах». Сохраните настройки и учётные записи. Если macOS блокирует запуск, остановитесь и проверьте подпись.
+
+### EN
+
+#### What's Changed
+
+- The calendar opens near the current or next meeting with about an hour of context. It handles delayed loading and preserves manual scrolling on subsequent refreshes.
+- Two overlapping meetings appear side by side. The popup staggers groups of three or more, while the full window keeps columns.
+- Analytics opens inside the popup. Invitation and overlap counters can be hidden in settings.
+- Use the top arrow to sync the calendar. When cached meetings are shown offline, hover over the crossed-out Wi-Fi icon for details.
+- New reminders default to Purr. Existing sound preferences, including silent mode, are preserved.
+- About shows the build number, repository link and Update button. Installation requires confirmation.
+
+#### Installation
+
+1. For macOS 13 or later on Apple Silicon and Intel, use the universal `OWAWidget-v1.0.49-macos.zip` from [GitHub Releases](https://github.com/yarosla7/owa-widget/releases) under `macos-v1.0.49`.
+2. To upgrade a local build without an update key, quit the widget and replace `OWAWidget.app` in Applications. Keep your preferences and accounts. If macOS blocks launch, stop and check the signature.
+
 ## v1.0.48 - 2026-08-11
 
 ### RU
