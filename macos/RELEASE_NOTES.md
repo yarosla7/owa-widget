@@ -13,8 +13,12 @@
 
 #### Установка
 
-1. Для macOS 13 и новее на Apple Silicon и Intel используется единый архив `OWAWidget-v1.0.49-macos.zip`. Скачивайте его только из [GitHub Releases](https://github.com/yarosla7/owa-widget/releases) для тега `macos-v1.0.49`.
-2. При переходе с локальной сборки без ключа обновлений закройте виджет и замените `OWAWidget.app` в «Программах». Сохраните настройки и учётные записи. Если macOS блокирует запуск, остановитесь и проверьте подпись.
+Этот выпуск предназначен для ручной установки. Он содержит локальную подпись ad hoc без Developer ID и нотариализации Apple. macOS может запретить запуск. Если проверка системы не пройдена, оставьте установленную версию и не отключайте защиту.
+
+1. Для macOS 13 и новее на Apple Silicon и Intel скачайте `OWAWidget-v1.0.49-macos.zip` и `SHA256SUMS.txt` из [выпуска macos-manual-v1.0.49](https://github.com/yarosla7/owa-widget/releases/tag/macos-manual-v1.0.49).
+2. В папке загрузки выполните `shasum -a 256 -c SHA256SUMS.txt`. Контрольная сумма позволяет проверить целостность архива. Она не подтверждает личность издателя.
+3. Сохраните копию предыдущего приложения, распакуйте архив, закройте виджет и замените `OWAWidget.app` в «Программах». Удалять настройки и учётные записи не нужно.
+4. Кнопка «Обновить» проверяет отдельный канал подписанных выпусков. Этот архив через неё не устанавливается. Для перехода на подписанные обновления потребуется один раз вручную установить сборку с ключом проверки.
 
 ### EN
 
@@ -29,8 +33,12 @@
 
 #### Installation
 
-1. For macOS 13 or later on Apple Silicon and Intel, use the universal `OWAWidget-v1.0.49-macos.zip` from [GitHub Releases](https://github.com/yarosla7/owa-widget/releases) under `macos-v1.0.49`.
-2. To upgrade a local build without an update key, quit the widget and replace `OWAWidget.app` in Applications. Keep your preferences and accounts. If macOS blocks launch, stop and check the signature.
+This manual build has an ad hoc signature and no Apple Developer ID or notarization. macOS may block it. If that happens, keep your previous version and leave system protections enabled.
+
+1. On macOS 13 or later, download the universal `OWAWidget-v1.0.49-macos.zip` and `SHA256SUMS.txt` from [macos-manual-v1.0.49](https://github.com/yarosla7/owa-widget/releases/tag/macos-manual-v1.0.49).
+2. In your download directory, run `shasum -a 256 -c SHA256SUMS.txt`. This checks archive integrity only. It does not authenticate the publisher.
+3. Keep a backup of your previous app. Extract the archive, quit the widget and replace `OWAWidget.app` in Applications. Keep your preferences and accounts.
+4. The Update button checks the separate signed channel. This archive is manual only. To switch to signed updates, install a build containing the verification key manually once.
 
 ## v1.0.48 - 2026-08-11
 
