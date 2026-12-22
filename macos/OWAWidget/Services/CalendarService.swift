@@ -58,29 +58,16 @@ final class CalendarService: ObservableObject {
     // MARK: - Auth circuit breaker
 
     /// Number of consecutive sync cycles that failed with an auth error (401/440).
-    /// A single transient blip (session expiry, load-balancer hiccup, an AD lockout
-    /// triggered by another stale device) should not latch the "wrong password" state,
-    /// so we only suspend sync after `authFailureThreshold` failures in a row.
+    /// A single session expiry should not prompt for new credentials.
     private var consecutiveAuthFailures = 0
 
-    /// Timestamp of the last auth-block probe (or of the moment we latched). While the
-    /// breaker is tripped we let one probe sync through every `authProbeInterval` so a
-    /// transient cause — or an AD lockout that has since cleared — self-heals without the
-    /// user re-entering the password, and without hammering the server into a new lockout.
+    /// Time of the last failed session check while automatic sync is suspended.
     private var lastAuthProbeAt: Date?
 
-    /// Consecutive auth failures required before suspending sync. `2` rides out a single
-    /// transient blip while latching on the next failure. Each failed cycle already costs
-    /// ~2 credential submissions (the request plus one internal re-auth), so this is the
-    /// dominant contributor to AD-lockout risk before the breaker engages — do not raise it
-    /// carelessly. (`1` would match the pre-breaker attempt count exactly, at the cost of
-    /// surfacing the message on every blip; recovery is handled by the auto-probe either way.)
+    /// Suspend automatic sync on repeated failures to protect the account.
     private let authFailureThreshold = 2
 
-    /// Minimum spacing between auth-block probes. At one attempt per 30 min the app's own
-    /// contribution stays far below any realistic AD lockout threshold/observation window.
-    /// In DEBUG it can be shortened via the `OWA_AUTH_PROBE_INTERVAL_SECONDS` default so the
-    /// auto-probe is observable live without waiting half an hour.
+    /// Minimum spacing between recovery attempts. Tests can override this interval.
     #if DEBUG
     private var authProbeInterval: TimeInterval {
         let override = UserDefaults.standard.double(forKey: "OWA_AUTH_PROBE_INTERVAL_SECONDS")
@@ -285,10 +272,9 @@ final class CalendarService: ObservableObject {
         Task { await performSync(trigger: "manual") }
     }
 
-    /// Lifts an authentication block on explicit user request (the footer "retry" action)
+    /// Lifts an authentication block on explicit user request (the toolbar refresh action)
     /// and forces an immediate sync, without requiring the user to re-enter the password.
-    /// Use when the block was caused by a transient failure or an AD lockout that has since
-    /// cleared. Resetting the breaker makes `performSync` bypass the auth guard for this run.
+    /// This handles transient failures after connectivity has been restored.
     func retryAfterAuthBlock() {
         guard liftAuthBlockForRetry() else { return }
         Task { await performSync(trigger: "manualAuthRetry") }
@@ -303,8 +289,7 @@ final class CalendarService: ObservableObject {
     /// `definitive` marks a confirmed credential rejection (we reached the OWA logon surface and
     /// it declined to grant a session). That is not a transient blip, so it latches on the first
     /// failure instead of riding out `authFailureThreshold`. Ambiguous 401/440s on data requests
-    /// (session expiry, an LB hiccup, an AD lockout from another device) pass `definitive: false`
-    /// and keep the threshold grace.
+    /// during a transient outage use the normal failure threshold.
     @discardableResult
     private func registerAuthFailure(isProbe: Bool, definitive: Bool) -> Bool {
         consecutiveAuthFailures += 1
@@ -407,9 +392,12 @@ final class CalendarService: ObservableObject {
         }
     }
 
+    private var pendingWriteRefresh: Task<Void, Never>?
     private func refreshAfterWrite() {
         let version = generation
-        Task { [weak self] in
+        pendingWriteRefresh?.cancel()
+        pendingWriteRefresh = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
             guard let self, self.generation == version, !self.syncStatus.blocksSync else { return }
             await self.performSync(trigger: "calendarWrite")
         }
@@ -453,7 +441,13 @@ final class CalendarService: ObservableObject {
         return result
     }
 
-    enum FocusResult { case reserved, unavailable, unknown, pending, verificationFailed }
+    enum FocusResult { case reserved, unavailable, unknown, pending, verificationFailed, endpointMissing, denied }
+
+    func outlookURL(for accountID: UUID) -> URL? {
+        guard !isDemo, let owner = accounts.first(where: { $0.id == accountID && $0.accountType == .owa }),
+              let base = try? OWAClient.parseBaseURL(owner.serverURL) else { return nil }
+        return base.appendingPathComponent("owa", isDirectory: true)
+    }
 
     func reserve(_ interval: DateInterval, accountID: UUID) async -> FocusResult {
         let calendar = AppTimeZone.calendar
@@ -484,20 +478,34 @@ final class CalendarService: ObservableObject {
         do {
             try await createMeeting(title: "Focus Time", agenda: "", location: "",
                                     slot: FreeSlot(start: interval.start, end: interval.end),
-                                    requiredAttendees: [], optionalAttendees: [], accountID: accountID)
+                                    requiredAttendees: [], optionalAttendees: [], accountID: accountID, refresh: false)
+            // The provider requires a receipt. A stale calendar view cannot invalidate it.
+            refreshAfterWrite()
             return .reserved
+        } catch OWAError.httpError(404, _) {
+            DiagnosticLog.event("Focus calendar write HTTP 404")
+            return .endpointMissing
+        } catch OWAError.httpError(403, _), OWAError.ewsError("ErrorAccessDenied") {
+            return .denied
         } catch {
-            // The server may have committed the appointment before the connection dropped.
-            // Re-read only, never re-send the write.
-            if version == generation, !syncStatus.blocksSync,
-               let rows = try? await schedule(in: day), version == generation,
-               rows.contains(where: { $0.accountID == accountID && $0.title == "Focus Time" &&
-                   $0.startDate == interval.start && $0.endDate == interval.end && Workday.active($0) }) {
-                refreshAfterWrite()
-                return .reserved
-            }
+            DiagnosticLog.event("Focus write uncertain, checking calendar")
+        }
+        // A timed-out POST may have committed. Verify by reading, never by writing again.
+        guard version == generation, !syncStatus.blocksSync,
+              let rows = try? await schedule(in: day), version == generation else { return .unknown }
+        // An appointment the person just created is theirs, so the organizer flag may still be
+        // missing from the first calendar read. Title and exact time identify it.
+        let matches = rows.filter { $0.accountID == accountID && $0.title == "Focus Time" &&
+            $0.startDate == interval.start && $0.endDate == interval.end && !$0.isEffectivelyCancelled }
+        guard !matches.isEmpty else {
+            // The provisional row must not outlive an unconfirmed write.
+            events.removeAll { $0.id.hasPrefix("local:") && $0.title == "Focus Time" &&
+                $0.startDate == interval.start && $0.endDate == interval.end }
+            DiagnosticLog.event("Focus booking not found after write")
             return .unknown
         }
+        refreshAfterWrite()
+        return .reserved
     }
 
     private func reportChanges(_ coverage: DateInterval) {
@@ -659,16 +667,17 @@ final class CalendarService: ObservableObject {
         slot: FreeSlot,
         requiredAttendees: [ResolvedAttendee],
         optionalAttendees: [ResolvedAttendee] = [],
-        accountID: UUID
+        accountID: UUID,
+        refresh: Bool = true
     ) async throws {
         guard let provider = providers.first(where: { $0.account.id == accountID }) else {
             throw OWAError.authenticationFailed("Account not found")
         }
-        // Не пытаемся создать встречу, если синк заблокирован: отвергнутые creds (риск
-        // lockout AD) ИЛИ недоверенный сертификат сервера.
+        // Respect authentication and certificate errors before sending a write.
         if syncStatus.blocksSync {
             throw OWAError.httpError(401, "Authentication or certificate trust required")
         }
+        let version = generation
         do {
             try await provider.createMeeting(
                 title: title,
@@ -680,37 +689,114 @@ final class CalendarService: ObservableObject {
                 optionalAttendees: optionalAttendees
             )
         } catch {
+            guard generation == version else { throw CancellationError() }
             applyBlockingError(error, context: "createMeeting")
             throw error
         }
-        refreshAfterWrite()
+        guard generation == version else { throw CancellationError() }
+        // The created appointment is shown right away instead of waiting for the next calendar
+        // read. Keep it across a short delay in the server view, in memory only.
+        if !events.contains(where: { $0.accountID == accountID && $0.title == title &&
+            $0.startDate == slot.start && $0.endDate == slot.end }) {
+            let optimistic = CalendarEvent(
+                id: "local:" + UUID().uuidString, title: title, startDate: slot.start, endDate: slot.end,
+                location: location.isEmpty ? nil : location, bodyPreview: nil, joinURL: nil,
+                platform: .generic, isAllDay: false, organizer: nil, attendees: [],
+                accountID: accountID, isMarkedFree: false, isRecurring: false, responseRequested: false,
+                isCancelled: false, isOrganizer: true, categories: [], responseType: .organizer
+            )
+            events.append(optimistic)
+            recentCreations[optimistic.id] = Date()
+        }
+        if refresh { refreshAfterWrite() }
     }
 
     // MARK: - Meeting response
 
-    func respondToMeeting(_ event: CalendarEvent, action: MeetingResponseAction) async throws {
-        guard let provider = providers.first(where: { $0.account.id == event.accountID }) else { return }
+    enum ReplyProblem: Error { case changed, pending, unconfirmed, unavailable, offline }
+    private var replying = Set<String>()
+    private var recentReplies: [String: Date] = [:]
+    private var recentCreations: [String: Date] = [:]
+    private var acceptedReplies: [String: (response: MeetingResponseType, start: Date, date: Date)] = [:]
 
-        let optimisticType: MeetingResponseType
-        switch action {
-        case .accept:    optimisticType = .accepted
-        case .tentative: optimisticType = .tentative
-        case .decline:   optimisticType = .declined
+    func respondToMeeting(_ event: CalendarEvent, action: MeetingResponseAction,
+                          proposal: DateInterval? = nil) async throws {
+        guard !syncStatus.blocksSync, !event.isOrganizer, event.responseType != .organizer,
+              !event.isEffectivelyCancelled,
+              let provider = providers.first(where: { $0.account.id == event.accountID }) else {
+            throw ReplyProblem.unavailable
         }
-
-        applyResponseType(optimisticType, to: event)
+        // A recurring occurrence can arrive without a `ChangeKey`: Exchange omits it for
+        // instances in the calendar list. The item id identifies the single occurrence, and the
+        // server resolves its current version, so the key is a staleness check when present
+        // rather than a precondition for replying.
+        let key = event.changeKey
+        if let proposal {
+            guard action == .tentative, event.isRecurring != true, !event.isAllDay,
+                  proposal.start > Date(), proposal.duration > 0, proposal.duration <= 43200,
+                  proposal.start != event.startDate || proposal.end != event.endDate else { throw ReplyProblem.unavailable }
+        }
+        let version = generation
+        let expected: MeetingResponseType = switch action {
+        case .accept: .accepted
+        case .decline: .declined
+        case .tentative: .tentative
+        }
+        let id = event.calendarKey
+        let receipt = id + "|" + expected.rawValue + "|" + String(proposal?.start.timeIntervalSince1970 ?? 0)
+        let now = Date()
+        recentReplies = recentReplies.filter { now.timeIntervalSince($0.value) < 300 }
+        guard recentReplies[receipt] == nil, replying.insert(id).inserted else { throw ReplyProblem.pending }
+        defer { replying.remove(id) }
+        guard let current = events.first(where: { $0.calendarKey == id }),
+              // The key is a staleness check only when both copies carry one: an occurrence is
+              // often listed without it, and that must not block the answer.
+              key == nil || current.changeKey == nil || current.changeKey == key,
+              current.startDate == event.startDate, current.endDate == event.endDate, !current.isEffectivelyCancelled,
+              !current.isOrganizer, current.responseType != .organizer else {
+            DiagnosticLog.event(
+                "Calendar reply blocked: stale event action=\(expected.rawValue) present=\(events.contains { $0.calendarKey == id })"
+            )
+            throw ReplyProblem.changed
+        }
+        guard proposal != nil || current.responseType != expected else {
+            DiagnosticLog.event("Calendar reply blocked: already \(expected.rawValue)")
+            throw ReplyProblem.pending
+        }
+        recentReplies[receipt] = now
         do {
-            // RSVP runs here without a parallel TaskGroup timeout: URLSession already applies
-            // `timeoutIntervalForRequest` on the EWS request, and an extra in-process race can
-            // cancel the in-flight task and surface URLError.networkConnectionLost (-1005).
-            try await provider.respondToMeeting(event, action: action)
-            log.info("respondToMeeting succeeded eventID=\(event.id, privacy: .public)")
+            if let proposal { try await provider.proposeTime(current, interval: proposal) }
+            else { try await provider.respondToMeeting(current, action: action) }
         } catch {
-            applyResponseType(event.responseType, to: event)
+            guard generation == version else { throw CancellationError() }
+            if OWAServicePolicy.unreachable(error) {
+                recentReplies[receipt] = nil
+                DiagnosticLog.event("Calendar reply unreachable cause=\(OWAClient.describe(error))")
+                throw ReplyProblem.offline
+            }
             applyBlockingError(error, context: "respondToMeeting")
-            log.error("respondToMeeting failed eventID=\(event.id, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
-            throw error
+            refreshAfterWrite()
+            if let e = error as? OWAError {
+                switch e {
+                case .ewsError, .httpError(404, _), .httpError(403, _):
+                    recentReplies[receipt] = nil
+                    throw e
+                default: break
+                }
+            }
+            throw ReplyProblem.unconfirmed
         }
+        guard generation == version else { throw CancellationError() }
+        defer { if generation == version { refreshAfterWrite() } }
+        // The server answered `NoError`, so the reply is delivered to the organizer. The calendar
+        // view is updated by Exchange with a delay, so the local state is applied from the answer
+        // itself and a re-read only refines it. A slow or failed read-back must never be shown as
+        // "unconfirmed" — the person would answer twice.
+        if let index = events.firstIndex(where: { $0.calendarKey == id }) {
+            events[index] = events[index].withResponseType(expected)
+            acceptedReplies[id] = (expected, current.startDate, Date())
+        }
+        DiagnosticLog.event("Calendar reply applied action=\(expected.rawValue) proposal=\(proposal != nil)")
     }
 
     /// Lazily loads attendees and the full agenda for a meeting (one `GetCalendarEvent` request)
@@ -729,11 +815,6 @@ final class CalendarService: ObservableObject {
             events[idx] = events[idx].withDetails(details)
         }
         return details
-    }
-
-    private func applyResponseType(_ type: MeetingResponseType, to event: CalendarEvent) {
-        guard let idx = events.firstIndex(where: { $0.id == event.id && $0.accountID == event.accountID }) else { return }
-        events[idx] = events[idx].withResponseType(type)
     }
 
     /// Maps a request error onto a blocking sync status so the circuit breaker engages and
@@ -772,9 +853,7 @@ final class CalendarService: ObservableObject {
     }
 
     #if DEBUG
-    /// Latches the auth circuit breaker immediately so the popover's "wrong password" UI
-    /// (status text + footer/errorState "retry" buttons + tooltip) can be inspected live
-    /// without provoking a real 401 (and the AD-lockout risk that comes with it).
+    /// Preview the sign-in prompt without making any network request.
     func debugForceAuthBlock() {
         consecutiveAuthFailures = authFailureThreshold
         syncStatus = .authenticationRequired
@@ -830,6 +909,10 @@ final class CalendarService: ObservableObject {
         lastCoverage = nil
         priorSchedule = nil
         reservations.removeAll()
+        pendingWriteRefresh?.cancel()
+        recentReplies.removeAll()
+        acceptedReplies.removeAll()
+        recentCreations.removeAll()
         var built: [any CalendarProvider] = []
         for account in accounts {
             guard let password = try? KeychainService.load(accountID: account.id) else {
@@ -899,11 +982,7 @@ final class CalendarService: ObservableObject {
             return
         }
 
-        // An auth block may be transient (session blip, an AD lockout that has since
-        // cleared), so don't retry on every scheduler tick — that risks a fresh lockout —
-        // but do let a single probe through every `authProbeInterval` so it can recover on
-        // its own. `isAuthBlockProbe` tells the catch handler to re-latch (not reset) if the
-        // probe fails again.
+        // Space recovery attempts to avoid repeated login requests.
         var isAuthBlockProbe = false
         if syncStatus.isAuthenticationRequired {
             let elapsed = clock().timeIntervalSince(lastAuthProbeAt ?? .distantPast)
@@ -952,19 +1031,40 @@ final class CalendarService: ObservableObject {
             }
 
             guard syncGeneration == generation, syncID == nextSyncID else { return }
+            let now = Date()
+            recentCreations = recentCreations.filter { now.timeIntervalSince($0.value) < 90 }
+            acceptedReplies = acceptedReplies.filter { now.timeIntervalSince($0.value.date) < 60 }
+            for index in fetched.indices {
+                let row = fetched[index]
+                guard let answer = acceptedReplies[row.calendarKey] else { continue }
+                if row.startDate != answer.start || row.responseType == answer.response || row.isEffectivelyCancelled {
+                    acceptedReplies[row.calendarKey] = nil
+                } else {
+                    fetched[index] = row.withResponseType(answer.response)
+                }
+            }
+            for local in events where recentCreations[local.id] != nil {
+                if fetched.contains(where: { $0.accountID == local.accountID && $0.title == local.title &&
+                    $0.startDate == local.startDate && $0.endDate == local.endDate }) {
+                    recentCreations[local.id] = nil
+                } else {
+                    fetched.append(local)
+                }
+            }
             var seen = Set<String>()
             events = fetched
                 .filter { seen.insert($0.accountID.uuidString + "|" + $0.id).inserted }
                 .sorted { $0.startDate < $1.startDate }
 
-            reconcileFocus(events, now: Date())
+            let confirmedRows = events.filter { recentCreations[$0.id] == nil }
+            reconcileFocus(confirmedRows, now: Date())
             if !isDemo { reportChanges(DateInterval(start: start, end: end)) }
             else {
                 lastCoverage = DateInterval(start: start, end: end)
                 syncStatus = .lastSynced(Date())
                 return
             }
-            eventCacheStore.save(events: events, rangeStart: start, rangeEnd: end)
+            eventCacheStore.save(events: confirmedRows, rangeStart: start, rangeEnd: end)
             syncStatus = .lastSynced(Date())
             consecutiveAuthFailures = 0
             lastAuthProbeAt = nil
@@ -987,9 +1087,7 @@ final class CalendarService: ObservableObject {
                 syncStatus = .certificateTrustRequired(host: certInfo.host, fingerprint: certInfo.fingerprint)
                 log.error("Sync \(syncID, privacy: .public) suspended: untrusted certificate for \(certInfo.host, privacy: .public)")
             } else if OWAError.isAuthError(error) {
-                // Latching suspends the scheduler (preventing account lockout); a slow
-                // auto-probe and the manual "retry" action can still lift it without the user
-                // re-entering the password.
+                // Suspend automatic sync until recovery or an explicit retry.
                 if registerAuthFailure(isProbe: isAuthBlockProbe, definitive: OWAError.isDefinitiveAuthRejection(error)) {
                     log.error("Sync \(syncID, privacy: .public) suspended: auth error (failures=\(self.consecutiveAuthFailures, privacy: .public)) — \(error.localizedDescription, privacy: .public)")
                 } else {

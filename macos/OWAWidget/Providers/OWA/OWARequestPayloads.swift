@@ -73,7 +73,6 @@ enum OWAGetCalendarEventPayload {
     /// Mirrors the OWA web client's calendar peek request (`action=GetCalendarEvent`). `GetCalendarView`
     /// (the sync request) does not return attendee collections; `GetCalendarEvent` returns the full
     /// event — including `RequiredAttendees`/`OptionalAttendees` — for a single event id.
-    /// Shape captured from a live corporate OWA HAR (Exchange 15.2.1748.10).
     static func make(itemId: String, changeKey: String?, timezoneID: String) -> [String: Any] {
         var eventId: [String: Any] = [
             "__type": "ItemId:#Exchange",
@@ -129,10 +128,21 @@ private func owaLocalDateFormatter() -> DateFormatter {
     return f
 }
 
+/// Wall-clock time with milliseconds, as the OWA web client sends it for write actions
+/// (`2026-01-28T10:00:00.000`). Kept separate from the read formatter so the read requests,
+/// which already work, are not changed.
+private func owaWriteDateFormatter() -> DateFormatter {
+    let f = DateFormatter()
+    f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS"
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.timeZone = TimeZone.current
+    return f
+}
+
 // MARK: - FindPeople
 
 enum OWAFindPeoplePayload {
-    /// Calendar compose attendee search from browser HAR (`tmp/owa-debug/FinePeopleRequestHARExample.txt`).
+    /// Calendar attendee lookup in the OWA compose view.
     /// **No `ParentFolderId`** — differs from GAL-bulk scripts; includes `AggregationRestriction`, `Context`, and
     /// `PersonaShape.AdditionalProperties`. Requires URL `…FindPeople&ID=-199&AC=1` and headers `X-OWA-ActionId` / `X-OWA-ActionName`.
     static func makeComposeCalendarHAR(query: String, timezoneID: String) -> [String: Any] {
@@ -347,11 +357,12 @@ enum OWACreateCalendarEventPayload {
                 <t:CalendarItem>
                   <t:Subject>\(escapeXML(title))</t:Subject>
                   \(bodyXML)
-                  \(locationXML)
+                  <t:ReminderIsSet>true</t:ReminderIsSet>
+                  <t:ReminderMinutesBeforeStart>15</t:ReminderMinutesBeforeStart>
                   <t:Start>\(fmt.string(from: start))</t:Start>
                   <t:End>\(fmt.string(from: end))</t:End>
-                  <t:IsReminderSet>true</t:IsReminderSet>
-                  <t:ReminderMinutesBeforeStart>15</t:ReminderMinutesBeforeStart>
+                  <t:LegacyFreeBusyStatus>Busy</t:LegacyFreeBusyStatus>
+                  \(locationXML)
                   \(requiredXML)
                   \(optionalXML)
                 </t:CalendarItem>
@@ -560,5 +571,256 @@ enum OWACalendarFoldersParser {
         }
 
         return []
+    }
+}
+
+extension OWACreateCalendarEventPayload {
+    static func reply(_ id: String, _ key: String, _ action: MeetingResponseAction, _ proposal: DateInterval? = nil) throws -> String {
+        guard !id.isEmpty, !key.isEmpty else { throw OWAError.invalidResponse }
+        let name = switch action {
+        case .accept: "AcceptItem"
+        case .tentative: "TentativelyAcceptItem"
+        case .decline: "DeclineItem"
+        }
+        var dates = ""
+        if let proposal {
+            guard action != .accept, proposal.duration > 0 else { throw OWAError.invalidResponse }
+            let f = ewsDateFormatter()
+            dates = "<t:ProposedStart>\(f.string(from: proposal.start))</t:ProposedStart><t:ProposedEnd>\(f.string(from: proposal.end))</t:ProposedEnd>"
+        }
+        return """
+        <?xml version="1.0" encoding="utf-8"?>
+        <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
+          xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"
+          xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">
+          <soap:Header><t:RequestServerVersion Version="Exchange2013_SP1"/></soap:Header>
+          <soap:Body><m:CreateItem MessageDisposition="SendAndSaveCopy"><m:Items>
+            <t:\(name)><t:ReferenceItemId Id="\(escapeXML(id))" ChangeKey="\(escapeXML(key))"/>\(dates)</t:\(name)>
+          </m:Items></m:CreateItem></soap:Body>
+        </soap:Envelope>
+        """
+    }
+
+    // MARK: - OWA REST (service.svc) write payloads
+
+    /// `service.svc?action=CreateItem` body that answers a meeting invitation.
+    ///
+    /// Use the same OWA session for calendar reads and writes.
+    ///
+    /// `ReferenceItemId` carries the identifier of the single calendar occurrence, so an answer
+    /// applies to that occurrence only and never to the whole series.
+    static func replyJSON(
+        itemId: String,
+        changeKey: String?,
+        action: MeetingResponseAction,
+        proposal: DateInterval? = nil,
+        timezoneID: String
+    ) -> [String: Any] {
+        let type: String = switch action {
+        case .accept: "AcceptItem:#Exchange"
+        case .tentative: "TentativelyAcceptItem:#Exchange"
+        case .decline: "DeclineItem:#Exchange"
+        }
+        var item: [String: Any] = [
+            "__type": type,
+            // Only the id is sent. Exchange rewrites an item when it is answered, so the
+            // `ChangeKey` cached from the calendar list is stale right after the first reply
+            // and the server rejects the second one with `ErrorStaleObject`. A reference item
+            // without a key means "current version", which is what a person pressing a button
+            // expects. The id identifies the single occurrence, never the series master.
+            "ReferenceItemId": [
+                "__type": "ItemId:#Exchange",
+                "Id": itemId,
+            ] as [String: Any],
+        ]
+        if let proposal, proposal.duration > 0 {
+            let fmt = owaWriteDateFormatter()
+            item["ProposedStart"] = fmt.string(from: proposal.start)
+            item["ProposedEnd"] = fmt.string(from: proposal.end)
+        }
+        return [
+            "__type": "CreateItemJsonRequest:#Exchange",
+            "Header": owaSharedHeader(timezoneID: timezoneID),
+            "Body": [
+                "__type": "CreateItemRequest:#Exchange",
+                "MessageDisposition": "SendAndSaveCopy",
+                "Items": [item],
+            ] as [String: Any],
+        ]
+    }
+
+    /// `service.svc?action=CreateCalendarEvent` body: create an appointment, optionally with
+    /// invitations. Mirrors the documented OWA request shape (CalendarItem + SavedItemFolderId).
+    static func createEventJSON(
+        title: String,
+        agenda: String,
+        location: String,
+        start: Date,
+        end: Date,
+        requiredAttendees: [ResolvedAttendee],
+        optionalAttendees: [ResolvedAttendee],
+        folderIdentifier: OWAFolderIdentifier?,
+        timezoneID: String
+    ) -> [String: Any] {
+        let fmt = owaWriteDateFormatter()
+
+        func attendeeJSON(_ list: [ResolvedAttendee]) -> [[String: Any]] {
+            list.map { a in
+                [
+                    "__type": "AttendeeType:#Exchange",
+                    "Mailbox": [
+                        "__type": "EmailAddress:#Exchange",
+                        "Name": a.displayName.isEmpty ? a.email : a.displayName,
+                        "EmailAddress": a.email,
+                        "RoutingType": "SMTP",
+                        "MailboxType": "Mailbox",
+                    ] as [String: Any],
+                ]
+            }
+        }
+
+        var item: [String: Any] = [
+            "__type": "CalendarItem:#Exchange",
+            "Subject": title,
+            "Start": fmt.string(from: start),
+            "End": fmt.string(from: end),
+            "IsAllDayEvent": false,
+            "FreeBusyType": "Busy",
+            // The documented create shape always carries this counter, even when zero.
+            "unfoldedIndex": 0,
+        ]
+
+        let trimmedAgenda = agenda.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedAgenda.isEmpty {
+            item["Body"] = [
+                "__type": "BodyContentType:#Exchange",
+                "BodyType": "HTML",
+                "Value": calendarBodyHTML(plainAgenda: agenda),
+            ]
+        }
+
+        let trimmedLocation = location.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedLocation.isEmpty {
+            item["Location"] = [
+                "__type": "EnhancedLocation:#Exchange",
+                "DisplayName": trimmedLocation,
+            ]
+        }
+
+        // Empty attendee arrays are rejected by the schema, so they are omitted entirely —
+        // that turns the request into a personal appointment without invitations.
+        if !requiredAttendees.isEmpty { item["RequiredAttendees"] = attendeeJSON(requiredAttendees) }
+        if !optionalAttendees.isEmpty { item["OptionalAttendees"] = attendeeJSON(optionalAttendees) }
+
+        // The documented create shape names the calendar folder directly. A resolved folder id
+        // from `GetCalendarFolders` made Exchange answer `ErrorInternalServerError`, so creation
+        // targets the default calendar by its distinguished name.
+        let folder: [String: Any] = [
+            "__type": "TargetFolderId:#Exchange",
+            "BaseFolderId": [
+                "__type": "DistinguishedFolderId:#Exchange",
+                "Id": "calendar",
+            ] as [String: Any],
+        ]
+
+        return [
+            "__type": "CreateItemJsonRequest:#Exchange",
+            "Header": owaSharedHeader(timezoneID: timezoneID),
+            "Body": [
+                "__type": "CreateItemRequest:#Exchange",
+                "SavedItemFolderId": folder,
+                // Without this the server does not save the item at all. The same value is used
+                // for an appointment without attendees.
+                "SendMeetingInvitations": "SendToAllAndSaveCopy",
+                "Items": [item],
+            ] as [String: Any],
+        ]
+    }
+}
+
+/// Reads the outcome of an OWA JSON write. A login page or a truncated body is not a receipt.
+enum OWAServiceWriteResult {
+    struct Outcome {
+        let codes: [String]
+        let created: (id: String, changeKey: String?)?
+        var failureCode: String? { codes.first { $0.hasPrefix("Error") } }
+        var sawReceipt: Bool { failureCode == nil && (codes == ["NoError"] || created != nil) }
+    }
+
+    static func inspect(_ data: Data) -> Outcome {
+        let invalid = Outcome(codes: [], created: nil)
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let body = root["Body"] as? [String: Any] else { return invalid }
+        let row: [String: Any]
+        if let messages = body["ResponseMessages"] {
+            guard let values = (messages as? [String: Any])?["Items"] as? [[String: Any]],
+                  values.count == 1 else { return invalid }
+            row = values[0]
+        } else { row = body }
+        for part in [root, body, row] {
+            if let code = part["ResponseCode"] as? String,
+               code.range(of: "^Error[A-Za-z0-9]{1,78}$", options: .regularExpression) != nil {
+                return Outcome(codes: [code], created: nil)
+            }
+            if part["FaultMessage"] != nil ||
+                (part["ResponseClass"] != nil && part["ResponseClass"] as? String != "Success") ||
+                (part["ResponseCode"] != nil && part["ResponseCode"] as? String != "NoError") { return invalid }
+        }
+        let codes = row["ResponseCode"] as? String == "NoError" ? ["NoError"] : []
+        if let items = row["Items"] as? [[String: Any]], items.count == 1,
+           let item = items[0]["ItemId"] as? [String: Any],
+           let id = item["Id"] as? String, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return Outcome(codes: codes, created: (id, item["ChangeKey"] as? String))
+        }
+        return Outcome(codes: codes, created: nil)
+    }
+}
+
+/// Read the entire single-item SOAP response. A login page or a truncated response is not a receipt.
+final class EWSCreateResult: NSObject, XMLParserDelegate {
+    private var success = false
+    private var messages = 0
+    private var codes = 0
+    private var collecting = false
+    private var code = ""
+    private var path: [String] = []
+    private let expected = ["Envelope", "Body", "CreateItemResponse", "ResponseMessages", "CreateItemResponseMessage"]
+    private let ns = "http://schemas.microsoft.com/exchange/services/2006/messages"
+
+    static func check(_ data: Data, status: Int) throws {
+        guard status == 200 || status == 500 else { throw OWAError.httpError(status, "EWS CreateItem") }
+        let result = EWSCreateResult()
+        let parser = XMLParser(data: data)
+        parser.shouldProcessNamespaces = true
+        parser.shouldResolveExternalEntities = false
+        parser.delegate = result
+        guard parser.parse(), result.messages == 1, result.codes == 1 else { throw OWAError.invalidResponse }
+        let name = result.code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard status == 200, result.success, name == "NoError" else {
+            guard name.hasPrefix("Error"), name.count < 90, name.allSatisfy({ $0.isLetter || $0.isNumber }) else {
+                throw OWAError.invalidResponse
+            }
+            throw OWAError.ewsError(name)
+        }
+    }
+
+    func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,
+                attributes: [String: String] = [:]) {
+        path.append(name)
+        if path == expected && namespaceURI == ns {
+            messages += 1
+            success = attributes["ResponseClass"] == "Success"
+        }
+        if path == expected + ["ResponseCode"] && namespaceURI == ns {
+            codes += 1
+            collecting = true
+        }
+    }
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        if collecting { code += string }
+    }
+    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+        collecting = false
+        if !path.isEmpty { path.removeLast() }
     }
 }

@@ -1,7 +1,30 @@
 import Foundation
 
+/// Only for presentation. Exchange identifiers stay unchanged for meeting actions.
+struct TimelineOccurrence: Hashable, Sendable {
+    let key: String
+    let instance: String?
+    let start: Date
+    let end: Date
+    let cancelled: Bool
+    let declined: Bool
+
+    init(_ event: CalendarEvent) {
+        key = event.calendarKey
+        instance = event.instanceKey
+        start = event.startDate
+        end = event.endDate
+        cancelled = event.isEffectivelyCancelled
+        declined = event.responseType == .declined
+    }
+}
+
 struct HourSlotMeetingItem: Identifiable, Sendable, Hashable {
-    var id: String { event.id }
+    struct ID: Hashable, Sendable {
+        let occurrence: TimelineOccurrence
+        let duplicate: Int
+    }
+    let id: ID
 
     let event: CalendarEvent
     let laneIndex: Int
@@ -50,13 +73,6 @@ enum TimelineMeetingLayout {
             endHour: endHour,
             referenceDate: referenceDate
         )
-        let sortedEvents = events.sorted {
-            if $0.startDate != $1.startDate { return $0.startDate < $1.startDate }
-            if $0.endDate != $1.endDate { return $0.endDate < $1.endDate }
-            return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
-        }
-        let laneMetadataByID = makeLaneMetadata(events: sortedEvents)
-
         guard
             let sectionStart = calendar.date(byAdding: .hour, value: slotBounds.start, to: dayStart),
             let sectionEnd = calendar.date(byAdding: .hour, value: slotBounds.end, to: dayStart),
@@ -81,20 +97,14 @@ enum TimelineMeetingLayout {
             uniqueKeysWithValues: slotsByIndex.map { ($0.index, []) }
         )
 
-        for event in sortedEvents {
-            guard let targetSlot = slotsByIndex.first(where: { slot in
-                event.startDate < slot.end && event.endDate > slot.start
-            }) else {
-                continue
+        let visible = events.filter {
+            $0.startDate < sectionEnd && $0.endDate > sectionStart && $0.endDate > $0.startDate
+        }.sorted(by: displayOrder)
+        for cluster in clusters(visible, event: { $0 }) {
+            for item in assignLanes(for: cluster) {
+                guard let target = slotsByIndex.first(where: { item.event.startDate < $0.end }) else { continue }
+                itemsBySlot[target.index, default: []].append(item)
             }
-            let laneMetadata = laneMetadataByID[event.calendarKey] ?? (laneIndex: 0, laneCount: 1)
-            itemsBySlot[targetSlot.index, default: []].append(
-                HourSlotMeetingItem(
-                    event: event,
-                    laneIndex: laneMetadata.laneIndex,
-                    laneCount: laneMetadata.laneCount
-                )
-            )
         }
 
         return slotsByIndex.map { slot in
@@ -188,115 +198,55 @@ enum TimelineMeetingLayout {
         return (adjustedStart, adjustedEnd)
     }
 
-    static func makeOverlapClusters(
-        items: [HourSlotMeetingItem]
-    ) -> [[HourSlotMeetingItem]] {
-        guard !items.isEmpty else { return [] }
-
-        let sortedItems = items.sorted {
-            if $0.event.startDate != $1.event.startDate { return $0.event.startDate < $1.event.startDate }
-            if $0.event.endDate != $1.event.endDate { return $0.event.endDate < $1.event.endDate }
-            return $0.event.title.localizedCaseInsensitiveCompare($1.event.title) == .orderedAscending
-        }
-
-        var clusters: [[HourSlotMeetingItem]] = []
-        var currentCluster: [HourSlotMeetingItem] = []
-        var currentClusterMaxEnd: Date?
-
-        for item in sortedItems {
-            guard let clusterEnd = currentClusterMaxEnd else {
-                currentCluster = [item]
-                currentClusterMaxEnd = item.event.endDate
-                continue
-            }
-
-            if item.event.startDate < clusterEnd {
-                currentCluster.append(item)
-                if item.event.endDate > clusterEnd {
-                    currentClusterMaxEnd = item.event.endDate
-                }
-            } else {
-                clusters.append(currentCluster)
-                currentCluster = [item]
-                currentClusterMaxEnd = item.event.endDate
-            }
-        }
-
-        if !currentCluster.isEmpty {
-            clusters.append(currentCluster)
-        }
-
-        return clusters
+    private static func displayOrder(_ a: CalendarEvent, _ b: CalendarEvent) -> Bool {
+        if a.startDate != b.startDate { return a.startDate < b.startDate }
+        // Keep the replacement on the left when both cards start together.
+        let inactiveA = a.isEffectivelyCancelled || a.responseType == .declined
+        let inactiveB = b.isEffectivelyCancelled || b.responseType == .declined
+        if inactiveA != inactiveB { return !inactiveA }
+        if a.endDate != b.endDate { return a.endDate < b.endDate }
+        let title = a.title.localizedCaseInsensitiveCompare(b.title)
+        if title != .orderedSame { return title == .orderedAscending }
+        return a.calendarKey < b.calendarKey
     }
 
-    private static func makeLaneMetadata(
-        events: [CalendarEvent]
-    ) -> [String: (laneIndex: Int, laneCount: Int)] {
-        guard !events.isEmpty else { return [:] }
-
-        let clusters = makeEventClusters(events: events)
-        var metadata: [String: (laneIndex: Int, laneCount: Int)] = [:]
-
-        for cluster in clusters {
-            let laneAssignments = assignLanes(for: cluster)
-            let laneCount = max(1, laneAssignments.values.max().map { $0 + 1 } ?? 1)
-
-            for event in cluster {
-                let laneIndex = laneAssignments[event.calendarKey] ?? 0
-                metadata[event.calendarKey] = (laneIndex: laneIndex, laneCount: laneCount)
-            }
-        }
-
-        return metadata
+    static func makeOverlapClusters(items: [HourSlotMeetingItem]) -> [[HourSlotMeetingItem]] {
+        clusters(items.sorted { displayOrder($0.event, $1.event) }, event: { $0.event })
     }
 
-    private static func makeEventClusters(events: [CalendarEvent]) -> [[CalendarEvent]] {
-        guard !events.isEmpty else { return [] }
-
-        var clusters: [[CalendarEvent]] = []
-        var currentCluster: [CalendarEvent] = []
-        var currentClusterMaxEnd: Date?
-
-        for event in events {
-            guard let clusterEnd = currentClusterMaxEnd else {
-                currentCluster = [event]
-                currentClusterMaxEnd = event.endDate
-                continue
+    private static func clusters<T>(_ sorted: [T], event: (T) -> CalendarEvent) -> [[T]] {
+        var result: [[T]] = []
+        var current: [T] = []
+        var end = Date.distantPast
+        for item in sorted {
+            let meeting = event(item)
+            if !current.isEmpty && meeting.startDate >= end {
+                result.append(current)
+                current = []
             }
-
-            if event.startDate < clusterEnd {
-                currentCluster.append(event)
-                if event.endDate > clusterEnd {
-                    currentClusterMaxEnd = event.endDate
-                }
-            } else {
-                clusters.append(currentCluster)
-                currentCluster = [event]
-                currentClusterMaxEnd = event.endDate
-            }
+            current.append(item)
+            end = max(end, meeting.endDate)
         }
-
-        if !currentCluster.isEmpty {
-            clusters.append(currentCluster)
-        }
-
-        return clusters
+        if !current.isEmpty { result.append(current) }
+        return result
     }
 
-    private static func assignLanes(for events: [CalendarEvent]) -> [String: Int] {
-        var laneEndDates: [Date] = []
-        var assignments: [String: Int] = [:]
-
-        for event in events {
-            if let laneIndex = laneEndDates.firstIndex(where: { $0 <= event.startDate }) {
-                laneEndDates[laneIndex] = event.endDate
-                assignments[event.calendarKey] = laneIndex
-            } else {
-                laneEndDates.append(event.endDate)
-                assignments[event.calendarKey] = laneEndDates.count - 1
-            }
+    private static func assignLanes(for events: [CalendarEvent]) -> [HourSlotMeetingItem] {
+        // Keep the assignment per row. A cancellation and its replacement can share a key.
+        var ends: [Date] = []
+        var duplicates: [TimelineOccurrence: Int] = [:]
+        let rows = events.map { event in
+            let lane = ends.firstIndex { $0 <= event.startDate } ?? ends.count
+            if lane == ends.count { ends.append(event.endDate) }
+            else { ends[lane] = event.endDate }
+            let occurrence = TimelineOccurrence(event)
+            let duplicate = duplicates[occurrence, default: 0]
+            duplicates[occurrence] = duplicate + 1
+            let id = HourSlotMeetingItem.ID(occurrence: occurrence, duplicate: duplicate)
+            return (id, event, lane)
         }
-
-        return assignments
+        return rows.map { id, event, lane in
+            HourSlotMeetingItem(id: id, event: event, laneIndex: lane, laneCount: ends.count)
+        }
     }
 }

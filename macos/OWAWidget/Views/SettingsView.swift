@@ -19,6 +19,9 @@ struct SettingsView: View {
                 .tabItem { Label(localization.tr("settings.tab.preferences"), systemImage: "slider.horizontal.3") }
                 .onAppear { DiagnosticLog.event("SettingsView preferences tab appeared") }
 
+            UpdateSettingsView()
+                .tabItem { Label(localization.copy("Обновления", "Updates"), systemImage: "arrow.down.circle") }
+
             AboutView()
                 .tabItem { Label(localization.tr("settings.tab.about"), systemImage: "info.circle") }
                 .onAppear { DiagnosticLog.event("SettingsView about tab appeared") }

@@ -146,16 +146,14 @@ struct PlannerWindow: View {
                         .id(day.date)
                 }
                 MeetingListView(sections: [section], openings: gaps, reserve: { startFocus($0) },
-                                selectedEventID: selected?.id, onSelect: show, workHoursOnly: service.isDemo && day.outside == 0)
+                                selectedEvent: selected, onSelect: show, workHoursOnly: service.isDemo && day.outside == 0)
             }.frame(minWidth: 350).id(tint).disabled(service.bookingFocus)
             Divider()
             Group {
                 if editing {
                     FocusEditor(day: day, suggested: suggested) { editing = false }
                         .id(suggested)
-                } else if let selected, let event = rows.first(where: {
-                    $0.id == selected.id && $0.accountID == selected.accountID
-                }) {
+                } else if let selected, let event = selected.currentOccurrence(in: rows) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
                             Text(event.title).font(.title2.bold())

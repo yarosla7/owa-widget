@@ -10,6 +10,7 @@ struct TimelineMeetingBlockView: View {
 
     @EnvironmentObject private var localization: LocalizationService
     @EnvironmentObject private var calendarService: CalendarService
+    var counters = PlannerCounters()
     @State private var didCopy = false
 
     init(event: CalendarEvent, compact: Bool = false, showsOrganizer: Bool? = nil, isSelected: Bool = false) {
@@ -20,21 +21,15 @@ struct TimelineMeetingBlockView: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 5) {
-            VStack(alignment: .leading, spacing: titleToMetaSpacing) {
-                Text(event.isMarkedFree ? localization.copy("Свободен · ", "Free · ") + event.title : event.title)
-                    .font(.system(size: compact ? 11 : 12, weight: .semibold))
-                    .foregroundStyle(event.isEffectivelyCancelled ? .secondary : .primary)
-                    .strikethrough(event.isEffectivelyCancelled)
-                    .lineLimit(compact ? 1 : 1)
-
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
                 HStack(spacing: metaItemsSpacing) {
                     Text("\(localization.shortTime(event.startDate))–\(localization.shortTime(event.endDate))")
-                        .font(.system(size: compact ? 9 : 10, weight: .medium))
+                        .font(.system(size: 11, weight: .medium)).monospacedDigit()
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(1).layoutPriority(1)
 
-                    if event.responseType == .notResponded {
+                    if counters.invitations && event.responseType == .notResponded {
                         Image(systemName: "questionmark.circle")
                             .font(.system(size: compact ? 8 : 9))
                             .foregroundStyle(.secondary)
@@ -42,7 +37,7 @@ struct TimelineMeetingBlockView: View {
                             .accessibilityLabel(localization.tr("a11y.meeting.rsvp.pending"))
                     }
 
-                    if event.isOrganizer {
+                    if !compact && event.isOrganizer {
                         Text(localization.tr("meeting.role.organizer.short"))
                             .font(.system(size: compact ? 8 : 9, weight: .semibold))
                             .foregroundStyle(.secondary)
@@ -54,50 +49,54 @@ struct TimelineMeetingBlockView: View {
                     }
 
                     if shouldShowOrganizer, let organizer = event.organizer {
-                        Text("· \(organizer)")
+                        Text("· \(organizer)").layoutPriority(-1)
                             .font(.system(size: 10))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
+                if let url = event.joinURLForActions {
+                    HStack(alignment: .top, spacing: 4) {
+                        if !compact {
+                            Button {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                                didCopy = true
+                                Task { try? await Task.sleep(for: .seconds(1.5)); didCopy = false }
+                            } label: {
+                                Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.top, 3)
+                            .help(localization.tr("meeting.copy.link"))
+                            .accessibilityLabel(localization.tr("meeting.copy.link"))
+                            .accessibilityHint(localization.tr("a11y.meeting.copy.link.hint"))
+                        }
 
-            if let url = event.joinURLForActions {
-                HStack(alignment: .top, spacing: 4) {
-                    if !compact {
                         Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(url.absoluteString, forType: .string)
-                            didCopy = true
-                            Task { try? await Task.sleep(for: .seconds(1.5)); didCopy = false }
+                            calendarService.openJoinURL(for: event, source: .timelineBlock)
+                            PostJoinDismissController.shared.dismissAfterJoin(context: .popoverContent)
                         } label: {
-                            Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
+                            Image(systemName: "arrow.right.circle.fill")
+                                .font(.system(size: 16))
+                                .foregroundStyle(accentColor)
                         }
                         .buttonStyle(.plain)
-                        .padding(.top, 3)
-                        .help(localization.tr("meeting.copy.link"))
-                        .accessibilityLabel(localization.tr("meeting.copy.link"))
-                        .accessibilityHint(localization.tr("a11y.meeting.copy.link.hint"))
+                        .padding(.top, compact ? 1 : 2)
+                        .help(localization.tr("meeting.join.help", event.platform.displayName(localization: localization)))
+                        .accessibilityLabel(localization.tr("a11y.meeting.join", event.title))
+                        .accessibilityHint(localization.tr("meeting.join.help", event.platform.displayName(localization: localization)))
                     }
-
-                    Button {
-                        calendarService.openJoinURL(for: event, source: .timelineBlock)
-                        PostJoinDismissController.shared.dismissAfterJoin(context: .popoverContent)
-                    } label: {
-                        Image(systemName: "arrow.right.circle.fill")
-                            .font(.system(size: compact ? 13 : 14))
-                            .foregroundStyle(accentColor)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.top, compact ? 1 : 2)
-                    .help(localization.tr("meeting.join.help", event.platform.displayName(localization: localization)))
-                    .accessibilityLabel(localization.tr("a11y.meeting.join", event.title))
-                    .accessibilityHint(localization.tr("meeting.join.help", event.platform.displayName(localization: localization)))
                 }
             }
+            Text(event.isMarkedFree ? localization.copy("Свободен · ", "Free · ") + event.title : event.title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(event.isEffectivelyCancelled || event.responseType == .declined ? .secondary : .primary)
+                .strikethrough(event.isEffectivelyCancelled || event.responseType == .declined)
+                .lineLimit(2)
         }
         .padding(.leading, contentLeadingPadding)
         .padding(.top, contentTopPadding)
@@ -151,34 +150,25 @@ struct TimelineMeetingBlockView: View {
         accentWidth + 5 + (compact ? 4 : 6)
     }
 
-    var contentTopPadding: CGFloat {
-        if isShortMeeting {
-            return compact ? 0 : 1
-        }
-        return compact ? 2 : 3
-    }
-
-    private var isShortMeeting: Bool {
-        event.duration <= 30 * 60
-    }
-
-    private var titleToMetaSpacing: CGFloat {
-        isShortMeeting ? 1 : 2
-    }
+    var contentTopPadding: CGFloat { event.duration <= 30 * 60 ? 1 : 3 }
 
     private var metaItemsSpacing: CGFloat {
-        isShortMeeting ? 2 : 4
+        compact ? 2 : 4
     }
 
     private var accentColor: Color {
-        if event.isEffectivelyCancelled {
-            return Color.secondary.opacity(0.45)
+        if event.isEffectivelyCancelled { return Color.secondary.opacity(0.45) }
+        // The answer is visible at a glance: green accepted, orange tentative, muted declined.
+        switch event.responseType {
+        case .accepted where !event.isOrganizer:  return Color.green.opacity(0.85)
+        case .tentative where !event.isOrganizer: return Color.orange.opacity(0.9)
+        case .declined:                           return Color.secondary.opacity(0.45)
+        default:                                  return meetingAccentColor(for: event)
         }
-        return meetingAccentColor(for: event)
     }
 
     private var backgroundColor: Color {
-        if event.isEffectivelyCancelled {
+        if event.isEffectivelyCancelled || event.responseType == .declined {
             return Color(nsColor: .controlBackgroundColor).opacity(0.55)
         }
         if isSelected {
@@ -188,7 +178,7 @@ struct TimelineMeetingBlockView: View {
     }
 
     private var borderColor: Color {
-        if event.isEffectivelyCancelled {
+        if event.isEffectivelyCancelled || event.responseType == .declined {
             return Color.secondary.opacity(0.22)
         }
         if isSelected {

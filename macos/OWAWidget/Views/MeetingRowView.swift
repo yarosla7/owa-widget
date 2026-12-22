@@ -13,6 +13,7 @@ struct MeetingRowView: View {
     var isPast: Bool = false
     @EnvironmentObject private var calendarService: CalendarService
     @EnvironmentObject private var localization: LocalizationService
+    var counters = PlannerCounters()
     @State private var didCopy = false
 
     var body: some View {
@@ -40,8 +41,8 @@ struct MeetingRowView: View {
                 Text(event.title)
                     .font(.system(size: compact ? 12 : 13, weight: .medium))
                     .lineLimit(1)
-                    .foregroundStyle(event.isEffectivelyCancelled ? .secondary : .primary)
-                    .strikethrough(event.isEffectivelyCancelled)
+                    .foregroundStyle(titleColor)
+                    .strikethrough(event.isEffectivelyCancelled || event.responseType == .declined, color: declineStrikeColor)
 
                 if !compact, let organizer = event.organizer {
                     Text(organizer)
@@ -55,7 +56,7 @@ struct MeetingRowView: View {
 
             // Platform icon + Join button
             HStack(spacing: 6) {
-                if event.responseType == .notResponded {
+                if counters.invitations && event.responseType == .notResponded {
                     Image(systemName: "questionmark.circle")
                         .font(.system(size: compact ? 11 : 12))
                         .foregroundStyle(.secondary)
@@ -172,17 +173,36 @@ struct MeetingRowView: View {
         if event.isEffectivelyCancelled {
             return Color.secondary.opacity(0.06)
         }
+        if event.responseType == .declined {
+            return Color.secondary.opacity(0.06)
+        }
         return event.isHappeningNow ? PlannerTint.current.opacity(0.06) : Color.clear
+    }
+
+    /// A declined meeting is dimmed and struck through; a cancelled one is muted the same way.
+    private var titleColor: Color {
+        if event.isEffectivelyCancelled || event.responseType == .declined {
+            return .secondary
+        }
+        return .primary
+    }
+
+    private var declineStrikeColor: Color {
+        event.isEffectivelyCancelled ? .secondary : Color.red.opacity(0.75)
     }
 
     private var timeColor: Color {
         .secondary
     }
 
+    /// Left bar reflects the answer: green accepted, orange tentative, muted declined.
     private var statusColor: Color {
-        if event.isEffectivelyCancelled {
-            return Color.secondary.opacity(0.45)
+        if event.isEffectivelyCancelled { return Color.secondary.opacity(0.45) }
+        switch event.responseType {
+        case .accepted:  return Color.green.opacity(0.85)
+        case .tentative: return Color.orange.opacity(0.9)
+        case .declined:  return Color.secondary.opacity(0.45)
+        case .notResponded, .organizer: return meetingAccentColor(for: event).opacity(0.7)
         }
-        return meetingAccentColor(for: event).opacity(0.7)
     }
 }

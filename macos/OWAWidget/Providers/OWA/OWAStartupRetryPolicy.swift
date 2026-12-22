@@ -14,10 +14,6 @@ enum OWAStartupRetryPolicy {
     private static let retryDelays: [Duration] = [
         .milliseconds(700),
         .milliseconds(1_500),
-        .seconds(3),
-        .seconds(6),
-        .seconds(10),
-        .seconds(20),
     ]
 
     static func delayBeforeRetry(

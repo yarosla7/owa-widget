@@ -53,6 +53,11 @@ private final class OWASessionDelegate: NSObject, URLSessionDelegate, URLSession
         newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
+        // A service redirect may repeat a POST or forward the mailbox canary.
+        if task.originalRequest?.value(forHTTPHeaderField: "X-OWA-CANARY") != nil {
+            completionHandler(nil)
+            return
+        }
         if let from = response.url?.path, let to = request.url?.absoluteString {
             lock.lock()
             _redirectChain.append("\(response.statusCode) \(from) → \(to)")
@@ -217,7 +222,53 @@ actor OWAClient {
     /// Single chokepoint for network requests. Converts a TLS trust rejection
     /// (recorded by the session delegate) into a typed `untrustedCertificate` error so
     /// the UI / background sync can prompt the user to trust the server.
+    // Actors are reentrant while awaiting URLSession. Hand off a single FIFO slot
+    // to the next service call, leaving login and certificate handling unchanged.
+    private var serviceActive = false
+    private var serviceWaiters: [CheckedContinuation<Void, Never>] = []
+    private var nextServiceStart = ContinuousClock.now
+    private var serviceHold = ContinuousClock.now
+
     private func fetchData(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        guard let action = request.value(forHTTPHeaderField: "Action") else {
+            return try await transport(request)
+        }
+        if serviceActive {
+            guard serviceWaiters.count < 32 else { throw OWAError.ewsError("ErrorServerBusy") }
+            await withCheckedContinuation { serviceWaiters.append($0) }
+        } else { serviceActive = true }
+        defer {
+            if serviceWaiters.isEmpty { serviceActive = false }
+            else { serviceWaiters.removeFirst().resume() }
+        }
+        let read = OWAServicePolicy.reads.contains(action)
+        for attempt in 0...2 {
+            try Task.checkCancellation()
+            guard ContinuousClock.now >= serviceHold else { throw OWAError.ewsError("ErrorServerBusy") }
+            try await Task.sleep(until: nextServiceStart, clock: .continuous)
+            try Task.checkCancellation()
+            nextServiceStart = ContinuousClock.now.advanced(by: .seconds(1))
+            let (data, response) = try await transport(request)
+            guard let http = response as? HTTPURLResponse,
+                  let failure = OWAServicePolicy.classify(status: http.statusCode, data: data,
+                    retryAfter: http.value(forHTTPHeaderField: "Retry-After")) else { return (data, response) }
+            DiagnosticLog.event("OWA service action=\(action) status=\(http.statusCode) category=\(failure.kind) attempt=\(attempt + 1)")
+            #if DEBUG
+            dlog("service action=\(action) status=\(http.statusCode) category=\(failure.kind)")
+            #endif
+            guard failure.retryable else { return (data, response) }
+            let seconds = max(failure.wait, Double(attempt + 1) + Double.random(in: 0...0.25))
+            guard read, attempt < 2, seconds <= 4 else {
+                serviceHold = ContinuousClock.now.advanced(by: .seconds(min(seconds, 86_400)))
+                if !read { return (data, response) }
+                throw OWAError.httpError(http.statusCode >= 400 ? http.statusCode : 429, "Service temporarily unavailable")
+            }
+            nextServiceStart = ContinuousClock.now.advanced(by: .seconds(seconds))
+        }
+        throw OWAError.invalidResponse
+    }
+
+    private func transport(_ request: URLRequest) async throws -> (Data, URLResponse) {
         do {
             return try await session.data(for: request)
         } catch {
@@ -256,7 +307,24 @@ actor OWAClient {
         }
     }
 
+    // Calendar sync, invitation details and replies share one cookie store. Concurrent
+    // login attempts must not clear one another's cookies while the app reconnects.
+    private var loginTask: Task<Void, Error>?
+
     func authenticate() async throws {
+        try Task.checkCancellation()
+        if let loginTask {
+            try await loginTask.value
+        } else {
+            let login = Task { try await self.performAuthentication() }
+            loginTask = login
+            defer { loginTask = nil }
+            try await login.value
+        }
+        try Task.checkCancellation()
+    }
+
+    private func performAuthentication() async throws {
         let syncID = SyncDiagnostics.syncIDText
         log.info("OWA auth started sync=\(syncID, privacy: .public)")
         sessionDelegate.reset()
@@ -350,6 +418,7 @@ actor OWAClient {
             log.warning(
                 "OWA auth got no CANARY without reaching an OWA logon page (status \(authResponse.statusCode, privacy: .public)) — treating as connectivity, not bad credentials. \(detail, privacy: .public)"
             )
+            DiagnosticLog.event("OWA session unavailable stage=login status=\(authResponse.statusCode)")
             throw URLError(
                 .cannotConnectToHost,
                 userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("error.owa.unreachable", comment: "Shown when OWA could not be reached, e.g. the VPN is off")]
@@ -666,8 +735,7 @@ actor OWAClient {
             folderIdentifier: folderIdentifier
         )
 
-        let jsonData = try JSONSerialization.data(withJSONObject: requestDict)
-        guard let jsonString = String(data: jsonData, encoding: .utf8) else { throw OWAError.encodingFailed }
+        let jsonString = Self.serializeJSONTypeFirst(requestDict)
 
         requestSequence += 1
         let requestID = requestSequence
@@ -840,8 +908,19 @@ actor OWAClient {
         return UserDefaults.standard.bool(forKey: getCalendarViewDebugFlagKey)
     }
 
-    func respondToMeeting(itemId: String, changeKey: String, action: MeetingResponseAction) async throws {
-        try await performEWSRespondRequest(itemId: itemId, changeKey: changeKey, action: action)
+    func respondToMeeting(itemId: String, changeKey: String?, action: MeetingResponseAction, proposal: DateInterval? = nil) async throws {
+        let payload = OWACreateCalendarEventPayload.replyJSON(
+            itemId: itemId,
+            changeKey: changeKey,
+            action: action,
+            proposal: proposal,
+            timezoneID: windowsTimezoneID()
+        )
+        try await postServiceJSON(
+            payload,
+            action: "CreateItem",
+            operation: proposal == nil ? String(describing: action) : "proposal"
+        )
     }
 
     /// Retries a few times on stale HTTP keep-alive (`URLError.networkConnectionLost`).
@@ -1019,7 +1098,7 @@ actor OWAClient {
     /// Serialize JSON with `__type` always FIRST. .NET DataContractJsonSerializer needs the discriminator
     /// before any other property when the destination is an abstract base — otherwise it throws
     /// `MemberAccessException: "Cannot create an abstract class."` mid-parse.
-    private static func serializeJSONTypeFirst(_ obj: Any) -> String {
+    static func serializeJSONTypeFirst(_ obj: Any) -> String {
         if let dict = obj as? [String: Any] {
             var keys = Array(dict.keys)
             keys.sort { a, b in
@@ -1114,8 +1193,7 @@ actor OWAClient {
     private func getUserAvailabilityInternal(emails: [String], from start: Date, to end: Date, attempt: Int) async throws -> [AttendeeAvailability] {
         let canary = try await ensureCanary()
         let payload = OWAUserAvailabilityPayload.make(emails: emails, start: start, end: end, timezoneID: windowsTimezoneID())
-        let jsonData = try JSONSerialization.data(withJSONObject: payload)
-        let jsonString = String(data: jsonData, encoding: .utf8) ?? "{}"
+        let jsonString = Self.serializeJSONTypeFirst(payload)
 
         var req = try serviceRequest(action: "GetUserAvailabilityInternal", canary: canary)
         req.setValue(jsonString.formEncoded, forHTTPHeaderField: "X-OWA-UrlPostData")
@@ -1129,12 +1207,8 @@ actor OWAClient {
             try await authenticate()
             return try await getUserAvailabilityInternal(emails: emails, from: start, to: end, attempt: attempt + 1)
         }
-        #if DEBUG
-        dlog("getUserAvailability: windowStart=\(start) emails=\(emails)")
-        if let raw = String(data: data, encoding: .utf8) {
-            dlog("getUserAvailability: raw response (first 1000):\n\(String(raw.prefix(1000)))")
-        }
-        #endif
+        guard let http = response as? HTTPURLResponse else { throw OWAError.invalidResponse }
+        guard (200..<300).contains(http.statusCode) else { throw OWAError.httpError(http.statusCode, "") }
         return parseAvailabilityResponse(data, emails: emails, windowStart: start)
     }
 
@@ -1143,20 +1217,8 @@ actor OWAClient {
         var mergedStrings: [String] = []
         collectMergedFreeBusy(from: json, into: &mergedStrings)
 
-        #if DEBUG
-        let fmt = DateFormatter()
-        fmt.dateFormat = "HH:mm"
-        for (email, merged) in zip(emails, mergedStrings) {
-            // Decode: index i → windowStart + i*30min, char: 0=free 1=tentative 2=busy 3=OOF
-            let slots = merged.enumerated().map { (i, ch) -> String in
-                let t = windowStart.addingTimeInterval(Double(i) * 1800)
-                return "\(fmt.string(from: t))=\(ch)"
-            }
-            dlog("availability[\(email)]: \(merged)")
-            dlog("  decoded slots: \(slots.joined(separator: " "))")
-        }
-        #endif
-
+        // A partial response must not shift one person's slots onto another mailbox.
+        guard mergedStrings.count == emails.count else { return [] }
         return zip(emails, mergedStrings).map { email, merged in
             AttendeeAvailability(
                 email: email,
@@ -1183,7 +1245,7 @@ actor OWAClient {
         }
     }
 
-    // MARK: - CreateCalendarEvent (EWS SOAP)
+    // MARK: - Calendar writes (OWA REST service.svc)
 
     func createCalendarEvent(
         title: String,
@@ -1195,7 +1257,7 @@ actor OWAClient {
         optionalAttendees: [ResolvedAttendee] = [],
         folderIdentifier: OWAFolderIdentifier?
     ) async throws {
-        try await createCalendarEvent(
+        let payload = OWACreateCalendarEventPayload.createEventJSON(
             title: title,
             agenda: agenda,
             location: location,
@@ -1204,101 +1266,94 @@ actor OWAClient {
             requiredAttendees: requiredAttendees,
             optionalAttendees: optionalAttendees,
             folderIdentifier: folderIdentifier,
-            attempt: 0
+            timezoneID: windowsTimezoneID()
         )
+
+        // A created appointment is a receipt in itself; the body is not inspected for a code
+        // because `CreateCalendarEvent` answers with the item, not a `ResponseMessages` list.
+        try await postServiceJSON(payload, action: "CreateCalendarEvent", operation: "appointment")
     }
 
-    private func createCalendarEvent(
-        title: String,
-        agenda: String,
-        location: String,
-        start: Date,
-        end: Date,
-        requiredAttendees: [ResolvedAttendee],
-        optionalAttendees: [ResolvedAttendee],
-        folderIdentifier: OWAFolderIdentifier?,
-        attempt: Int
-    ) async throws {
-        let soap = OWACreateCalendarEventPayload.createItemSOAP(
-            title: title,
-            agenda: agenda,
-            location: location,
-            start: start,
-            end: end,
-            requiredAttendees: requiredAttendees,
-            optionalAttendees: optionalAttendees
-        )
+    /// Sends a calendar write through the OWA JSON endpoint (`/owa/service.svc?action=…`).
+    ///
+    /// Use the same OWA session for calendar reads and writes.
+    ///
+    /// The only retry is for an explicit session rejection, never for an ambiguous POST: a write
+    /// cannot be replayed blindly because the first attempt may have been applied.
+    @discardableResult
+    private func postServiceJSON(
+        _ payload: [String: Any],
+        action: String,
+        operation: String
+    ) async throws -> OWAServiceWriteResult.Outcome {
+        // WCF requires `__type` to be the first key of every object; plain JSONSerialization
+        // does not preserve that order, so the payload is serialized by the same helper the
+        // working read requests use.
+        let body = Data(Self.serializeJSONTypeFirst(payload).utf8)
 
-        let ewsURL = try url("/EWS/Exchange.asmx")
-        var request = URLRequest(url: ewsURL, timeoutInterval: 20)
-        request.httpMethod = "POST"
-        request.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        // Auth is handled by the session delegate's NTLM/Negotiate handshake (same path as the
-        // OWA service calls); no manual Basic header — the SSO server ignores it anyway.
-        request.setValue(
-            "\"http://schemas.microsoft.com/exchange/services/2006/messages/CreateItem\"",
-            forHTTPHeaderField: "SOAPAction"
-        )
-        addCommonHeaders(&request)
-        request.httpBody = Data(soap.utf8)
-
-        log.info("EWS CreateItem → \(ewsURL.absoluteString, privacy: .public) subject=\(title, privacy: .private) required=\(requiredAttendees.count, privacy: .public) optional=\(optionalAttendees.count, privacy: .public) bodyBytes=\(soap.utf8.count, privacy: .public)")
-
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await fetchData(request)
-        } catch let urlErr as URLError {
-            log.error("EWS CreateItem URLError code=\(urlErr.code.rawValue, privacy: .public) (\(urlErr.localizedDescription, privacy: .public))")
-            throw urlErr
-        } catch {
-            log.error("EWS CreateItem network error: \(error, privacy: .public)")
-            throw error
-        }
-
-        guard let http = response as? HTTPURLResponse else { throw OWAError.invalidResponse }
-
-        if OWAError.isSessionStaleStatus(http.statusCode) {
-            guard attempt < 1 else {
-                // Стойкая ошибка сессии после одной переаутентификации. Бросаем httpError с
-                // РЕАЛЬНЫМ статусом: 401/440 → isAuthError → CalendarService переводит аккаунт в
-                // .authenticationRequired (пароль протух, защита от lockout AD); 449 ("Retry With")
-                // НЕ является isAuthError — всплывёт как транзиентная ошибка, аккаунт не латчим.
-                log.error("EWS CreateItem HTTP \(http.statusCode, privacy: .public) — auth retry exhausted, surfacing error")
-                throw OWAError.httpError(http.statusCode, "EWS CreateItem auth retry exhausted")
+        for attempt in 0...1 {
+            let canary: String
+            do {
+                canary = try await ensureCanary()
+            } catch {
+                DiagnosticLog.event("OWA write stopped before POST action=\(action) cause=\(Self.describe(error))")
+                throw error
             }
-            log.info("EWS CreateItem HTTP \(http.statusCode, privacy: .public) — re-authenticating")
-            try await authenticate()
-            try await createCalendarEvent(
-                title: title,
-                agenda: agenda,
-                location: location,
-                start: start,
-                end: end,
-                requiredAttendees: requiredAttendees,
-                optionalAttendees: optionalAttendees,
-                folderIdentifier: folderIdentifier,
-                attempt: attempt + 1
+            var request = try serviceRequest(action: action, canary: canary)
+            request.timeoutInterval = 25
+            request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+            request.setValue("*/*", forHTTPHeaderField: "Accept")
+            request.httpBody = body
+
+            let (data, response) = try await fetchData(request)
+            guard let http = response as? HTTPURLResponse else { throw OWAError.invalidResponse }
+            let outcome = OWAServiceWriteResult.inspect(data)
+
+            // Always-on trace: status, size, action and result code only — never subjects,
+            // addresses or bodies.
+            DiagnosticLog.event(
+                "OWA write op=\(operation) action=\(action) attempt=\(attempt + 1) status=\(http.statusCode) bytes=\(data.count) code=\(outcome.failureCode ?? (outcome.sawReceipt ? "ok" : "unknown"))"
             )
-            return
-        }
 
-        let body = String(data: data, encoding: .utf8) ?? ""
-        if (200..<300).contains(http.statusCode) {
-            log.info("EWS CreateItem HTTP \(http.statusCode, privacy: .public)")
-        } else {
-            log.error("EWS CreateItem HTTP \(http.statusCode, privacy: .public) body=\(body.prefix(1000), privacy: .private)")
-        }
-        #if DEBUG
-        dlog("createCalendarEvent: HTTP \(http.statusCode) response:\n\(body.prefix(800))")
-        #endif
+            if attempt == 0 && OWAError.isSessionStaleStatus(http.statusCode) {
+                canaryToken = nil
+                try await authenticate()
+                continue
+            }
 
-        guard (200..<300).contains(http.statusCode) else {
-            throw OWAError.httpError(http.statusCode, body)
+            guard (200..<300).contains(http.statusCode) else {
+                throw OWAError.httpError(http.statusCode, outcome.failureCode ?? "")
+            }
+            if let failure = outcome.failureCode {
+                DiagnosticLog.event("OWA write rejected op=\(operation) code=\(failure)")
+                throw OWAError.ewsError(failure)
+            }
+            guard outcome.sawReceipt, action == "CreateCalendarEvent" || outcome.codes == ["NoError"] else {
+                DiagnosticLog.event("OWA write no receipt op=\(operation) action=\(action)")
+                throw OWAError.invalidResponse
+            }
+            return outcome
         }
-        let code = extractEWSResponseCode(from: body)
-        log.info("EWS CreateItem responseCode=\(code ?? "nil", privacy: .public)")
-        guard code == "NoError" else {
-            throw OWAError.ewsError(code ?? "UnknownError")
+        throw OWAError.invalidResponse
+    }
+
+    /// Short, non-PII label for a thrown error so the diagnostic log shows why a write failed.
+    static func describe(_ error: Error) -> String {
+        switch error {
+        case let e as URLError: return "url(\(e.errorCode))"
+        case let e as OWAError:
+            switch e {
+            case .httpError(let code, _): return "http\(code)"
+            case .ewsError(let c):        return "ews:\(c)"
+            case .invalidResponse:        return "invalidResponse"
+            case .notAuthenticated:       return "notAuthenticated"
+            case .authenticationFailed:   return "authFailed"
+            case .untrustedCertificate:   return "untrustedCert"
+            case .invalidURL:             return "invalidURL"
+            case .encodingFailed:         return "encodingFailed"
+            }
+        default:
+            return String(describing: type(of: error))
         }
     }
 
@@ -1315,76 +1370,6 @@ actor OWAClient {
         try await authenticate()
         guard let token = canaryToken else { throw OWAError.notAuthenticated }
         return token
-    }
-
-    private func performEWSRespondRequest(itemId: String, changeKey: String, action: MeetingResponseAction) async throws {
-        let elementName: String
-        switch action {
-        case .accept:    elementName = "AcceptItem"
-        case .tentative: elementName = "TentativelyAcceptItem"
-        case .decline:   elementName = "DeclineItem"
-        }
-
-        let soap = """
-        <?xml version="1.0" encoding="utf-8"?>
-        <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" \
-        xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" \
-        xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">
-          <soap:Header>
-            <t:RequestServerVersion Version="Exchange2013_SP1"/>
-          </soap:Header>
-          <soap:Body>
-            <m:CreateItem MessageDisposition="SendAndSaveCopy">
-              <m:Items>
-                <t:\(elementName)>
-                  <t:ReferenceItemId Id="\(itemId)" ChangeKey="\(changeKey)"/>
-                </t:\(elementName)>
-              </m:Items>
-            </m:CreateItem>
-          </soap:Body>
-        </soap:Envelope>
-        """
-
-        let ewsURL = try url("/EWS/Exchange.asmx")
-        var request = URLRequest(url: ewsURL, timeoutInterval: 15)
-        request.httpMethod = "POST"
-        request.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        // Auth handled by the session delegate's NTLM/Negotiate handshake — no manual Basic header.
-        request.setValue(
-            "\"http://schemas.microsoft.com/exchange/services/2006/messages/CreateItem\"",
-            forHTTPHeaderField: "SOAPAction"
-        )
-        addCommonHeaders(&request)
-        request.httpBody = Data(soap.utf8)
-
-        log.info(
-            "EWS respondToMeeting itemId=\(String(itemId.prefix(40)), privacy: .public) action=\(elementName, privacy: .public)"
-        )
-
-        let (data, response) = try await fetchData(request)
-        guard let http = response as? HTTPURLResponse else { throw OWAError.invalidResponse }
-        let responseBody = String(data: data.prefix(600), encoding: .utf8) ?? ""
-        log.info(
-            "EWS respondToMeeting status=\(http.statusCode, privacy: .public) bytes=\(data.count, privacy: .public)"
-        )
-        log.debug("EWS respondToMeeting response preview=\(responseBody, privacy: .private)")
-
-        guard (200..<300).contains(http.statusCode) else {
-            throw OWAError.httpError(http.statusCode, responseBody)
-        }
-
-        // EWS returns HTTP 200 even for errors — check SOAP body
-        if let soapError = extractEWSResponseCode(from: responseBody), soapError != "NoError" {
-            throw OWAError.httpError(200, soapError)
-        }
-    }
-
-    private func extractEWSResponseCode(from body: String) -> String? {
-        guard let re = try? NSRegularExpression(pattern: "<m:ResponseCode>([^<]+)</m:ResponseCode>") else { return nil }
-        let ns = body as NSString
-        guard let match = re.firstMatch(in: body, range: NSRange(location: 0, length: ns.length)),
-              match.numberOfRanges > 1 else { return nil }
-        return ns.substring(with: match.range(at: 1))
     }
 
     private func resolveDefaultCalendarFolderIdentifier(canary: String) async throws -> OWAFolderIdentifier? {

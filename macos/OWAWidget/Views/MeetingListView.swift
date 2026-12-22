@@ -33,16 +33,13 @@ struct MeetingListView: View {
     var openings: [DateInterval] = []
     var reserve: (Date) -> Void = { _ in }
     var contentHorizontalPadding: CGFloat = 12
-    var selectedEventID: String? = nil
+    var selectedEvent: CalendarEvent? = nil
     var onSelect: (CalendarEvent) -> Void = { _ in }
     var workHoursOnly = false
+    var popup = false
     @EnvironmentObject private var localization: LocalizationService
-    @State private var hasAutoScrolledToCurrentSlot = false
 
     private let timeColumnWidth: CGFloat = 56
-    private let timelinePointsPerMinute: CGFloat = 1.0
-    private let cardGap: CGFloat = 0
-    private let slotDurationMinutes = 30
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -50,7 +47,7 @@ struct MeetingListView: View {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     ForEach(sections) { section in
                         Section {
-                            hourlySection(section: section)
+                            hourlySection(section: section, proxy: proxy)
                         } header: {
                             VStack(alignment: .leading, spacing: 0) {
                                 sectionHeader(section.label)
@@ -58,7 +55,7 @@ struct MeetingListView: View {
                                     events: section.allDayEvents,
                                     contentHorizontalPadding: contentHorizontalPadding,
                                     timeColumnWidth: timeColumnWidth,
-                                    selectedEventID: selectedEventID,
+                                    selectedEventID: selectedEvent?.id,
                                     onSelect: onSelect
                                 )
                             }
@@ -68,17 +65,6 @@ struct MeetingListView: View {
                 }
             }
             .accessibilityElement(children: .contain)
-            .onAppear {
-                hasAutoScrolledToCurrentSlot = false
-                scrollToCurrentSlotIfNeeded(proxy: proxy)
-            }
-            .onChange(of: sections.map(\.timedEvents.count)) { _ in
-                scrollToCurrentSlotIfNeeded(proxy: proxy)
-            }
-            .onChange(of: sections.first?.date) { _ in
-                hasAutoScrolledToCurrentSlot = false
-                scrollToCurrentSlotIfNeeded(proxy: proxy)
-            }
         }
     }
 
@@ -96,7 +82,7 @@ struct MeetingListView: View {
 
     @ViewBuilder
     private func hourlySection(
-        section: MeetingDaySection
+        section: MeetingDaySection, proxy: ScrollViewProxy
     ) -> some View {
         let slots = TimelineMeetingLayout.makeHourSlots(
             events: section.timedEvents,
@@ -107,106 +93,123 @@ struct MeetingListView: View {
             referenceDate: workHoursOnly ? nil : Date()
         )
 
-        if let firstSlot = slots.first {
-            let allItems: [HourSlotMeetingItem] = {
-                var seenIDs = Set<String>()
-                return slots.flatMap(\.items).filter { seenIDs.insert($0.id).inserted }
-            }()
-            let gridStart = firstSlot.startDate
-            let fixedSlotHeight = CGFloat(slotDurationMinutes) * timelinePointsPerMinute
-            let gridPixelHeight = CGFloat(slots.count) * fixedSlotHeight
-
-            ZStack(alignment: .topLeading) {
-                VStack(spacing: 0) {
-                    ForEach(slots) { slot in
-                        timeGridRow(slot, fixedHeight: fixedSlotHeight)
-                            .id(slotID(for: section.date, slotStart: slot.startDate))
+        if let first = slots.first, let last = slots.last {
+            let grid = DayGrid(items: slots.flatMap(\.items), start: first.startDate, end: last.endDate, popup: popup)
+            let columns = grid.cards.map(\.columns).max() ?? 1
+            let minWidth = timeColumnWidth + 10 + CGFloat(columns) * 138
+            let height = grid.y(last.endDate)
+            GeometryReader { geo in
+                if geo.size.width < minWidth {
+                    ScrollView(.horizontal) {
+                        gridContent(grid, slots: slots).frame(width: minWidth, height: height)
                     }
+                } else {
+                    gridContent(grid, slots: slots)
                 }
-
-                GeometryReader { geo in
-                    ZStack(alignment: .topLeading) {
-                        ForEach(openings, id: \.start) { gap in
-                            let inset = timeColumnWidth + 10
-                            let height = CGFloat(gap.duration / 60) * timelinePointsPerMinute
-                            Button { reserve(gap.start) } label: {
-                                HStack {
-                                    Label(localization.span(gap), systemImage: "scope")
-                                    Spacer()
-                                    Text(localization.length(Int(gap.duration / 60)))
-                                }
-                                .font(.caption.weight(.medium)).monospacedDigit()
-                                .padding(.horizontal, 10)
-                                .frame(width: max(0, geo.size.width - inset), height: max(0, height - 4))
-                                .foregroundStyle(PlannerTint.current)
-                                .background(PlannerTint.current.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
-                                .overlay(RoundedRectangle(cornerRadius: 7).stroke(PlannerTint.current.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-                            }
-                            .buttonStyle(.plain).help("Focus Time")
-                            .offset(x: inset, y: CGFloat(gap.start.timeIntervalSince(gridStart) / 60) * timelinePointsPerMinute + 2)
-                        }
-                        if !allItems.isEmpty {
-                            let leftInset = timeColumnWidth + 10
-                            let cardAreaWidth = max(0, geo.size.width - leftInset)
-                            let laneSpacing: CGFloat = 0
-
-                            ForEach(allItems) { item in
-                                let laneCount = max(1, item.laneCount)
-                                let cardFrame = TimelineMeetingLayout.cardFrame(
-                                    for: item.event,
-                                    laneIndex: item.laneIndex,
-                                    laneCount: laneCount,
-                                    gridStart: gridStart,
-                                    leftInset: Double(leftInset),
-                                    cardAreaWidth: Double(cardAreaWidth),
-                                    laneSpacing: Double(laneSpacing),
-                                    pointsPerMinute: Double(timelinePointsPerMinute),
-                                    verticalGap: Double(cardGap)
-                                )
-
-                                Button { onSelect(item.event) } label: {
-                                    TimelineMeetingBlockView(
-                                        event: item.event,
-                                        compact: laneCount > 1,
-                                        showsOrganizer: TimelineMeetingLayout.showsTimelineOrganizer(
-                                            laneIndex: item.laneIndex,
-                                            laneCount: laneCount,
-                                            eventDuration: item.event.duration
-                                        ),
-                                        isSelected: selectedEventID == item.event.id
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(a11yEventLabel(item.event))
-                                .accessibilityHint(localization.tr("a11y.meeting.open.details.hint"))
-                                .frame(
-                                    width: CGFloat(cardFrame.width),
-                                    height: CGFloat(cardFrame.height),
-                                    alignment: .topLeading
-                                )
-                                .position(
-                                    x: CGFloat(cardFrame.centerX),
-                                    y: CGFloat(cardFrame.centerY)
-                                )
-                            }
-                        }
-                    }
-                    .frame(width: geo.size.width, height: max(geo.size.height, gridPixelHeight), alignment: .topLeading)
+            }
+            .frame(height: height)
+            .background(alignment: .topLeading) {
+                if section.date == sections.first?.date {
+                    TimelineOpeningMarker(
+                        day: section.date, opening: grid.opening(now: Date(), calendar: AppTimeZone.calendar),
+                        header: section.allDayEvents.isEmpty ? 24 : 62, proxy: proxy
+                    ).id(section.date)
                 }
             }
             .padding(.horizontal, contentHorizontalPadding)
             .padding(.bottom, 12)
+            #if DEBUG
+            .onAppear {
+                DiagnosticLog.event("Day grid popup=\(popup) cards=\(grid.cards.count) columns=\(columns)")
+            }
+            #endif
         }
+    }
+
+    private func gridContent(_ grid: DayGrid, slots: [DayHourSlot]) -> some View {
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) {
+                ForEach(slots) { slot in
+                    timeGridRow(slot, grid: grid)
+                }
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .topLeading) {
+                    ForEach(openings, id: \.start) { gap in
+                        let inset = timeColumnWidth + 10
+                        let height = grid.y(gap.end) - grid.y(gap.start)
+                        Button { reserve(gap.start) } label: {
+                            HStack {
+                                Label(localization.span(gap), systemImage: "scope")
+                                Spacer()
+                                Text(localization.length(Int(gap.duration / 60)))
+                            }
+                            .font(.caption.weight(.medium)).monospacedDigit()
+                            .padding(.horizontal, 10)
+                            .frame(width: max(0, geo.size.width - inset), height: max(0, height - 4))
+                            .foregroundStyle(PlannerTint.current)
+                            .background(PlannerTint.current.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(PlannerTint.current.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                        }
+                        .buttonStyle(.plain).help("Focus Time")
+                        .offset(x: inset, y: grid.y(gap.start) + 2)
+                    }
+                    ForEach(grid.cards) { card in
+                        meetingCard(card, width: geo.size.width)
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            }
+        }
+    }
+
+    private func meetingCard(_ card: DayGrid.Card, width: CGFloat) -> some View {
+        let inset = timeColumnWidth + 10
+        let frame = card.frame(in: width - inset)
+        let event = card.item.event
+        return Button { onSelect(event) } label: {
+            TimelineMeetingBlockView(
+                event: event,
+                compact: card.item.laneCount > 1,
+                showsOrganizer: card.item.laneCount == 1,
+                isSelected: selectedEvent.map(TimelineOccurrence.init) == card.id.occurrence
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(a11yEventLabel(event))
+        .accessibilityHint(localization.tr("a11y.meeting.open.details.hint"))
+        .frame(width: frame.width, height: frame.height, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .clipped()
+        .overlay(alignment: .topLeading) {
+            if let depth = card.depth, depth > 0 {
+                Path { p in
+                    p.move(to: CGPoint(x: -10, y: card.stemStart - card.top))
+                    p.addLine(to: CGPoint(x: -10, y: 12))
+                    p.addQuadCurve(to: CGPoint(x: -4, y: 18), control: CGPoint(x: -10, y: 18))
+                    p.addLine(to: CGPoint(x: 0, y: 18))
+                }
+                .stroke(meetingAccentColor(for: event).opacity(0.65), lineWidth: 1.4)
+                .allowsHitTesting(false)
+            }
+        }
+        .help(localization.span(DateInterval(start: event.startDate, duration: max(0, event.duration))) + "  " + event.title)
+        .position(x: inset + frame.centerX, y: frame.centerY)
     }
 
     // MARK: - Time grid row (no cards)
 
-    private func timeGridRow(_ slot: DayHourSlot, fixedHeight: CGFloat) -> some View {
+    private func timeGridRow(_ slot: DayHourSlot, grid: DayGrid) -> some View {
+        let fixedHeight = grid.y(slot.endDate) - grid.y(slot.startDate)
+        let middle = slot.startDate.addingTimeInterval(15 * 60)
+        let quarterOffset = grid.y(middle) - grid.y(slot.startDate)
+        let expanded = fixedHeight > 45 || !slot.items.isEmpty
         let isCurrentSlot = isCurrentTimeSlot(slot)
         let isHalfHourSlot = AppTimeZone.calendar.component(.minute, from: slot.startDate) == 30
 
         return HStack(alignment: .top, spacing: 10) {
-            Text(!isHalfHourSlot ? localization.shortTime(slot.startDate) : "")
+            Text(!isHalfHourSlot || expanded ? localization.shortTime(slot.startDate) : "")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.secondary)
                 .frame(width: timeColumnWidth, alignment: .trailing)
@@ -219,11 +222,20 @@ struct MeetingListView: View {
                 .fill(isCurrentSlot ? Color.accentColor.opacity(0.08) : .clear)
         )
         .overlay(alignment: .top) {
-            if !isHalfHourSlot {
+            if !isHalfHourSlot || expanded {
                 Rectangle()
                     .fill(Color(nsColor: .separatorColor).opacity(0.4))
                     .frame(height: 1)
                     .padding(.leading, timeColumnWidth + 10)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if expanded && min(quarterOffset, fixedHeight - quarterOffset) >= 15 {
+                Text(localization.shortTime(middle))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: timeColumnWidth, alignment: .trailing)
+                    .offset(y: quarterOffset)
             }
         }
         // The grid is a visual scaffold; VoiceOver should focus on actual meeting cards.
@@ -254,61 +266,32 @@ struct MeetingListView: View {
         let now = Date()
         return slot.startDate <= now && now < slot.endDate
     }
+}
 
-    private func slotID(for sectionDate: Date, slotStart: Date) -> String {
-        let sectionKey = Int(sectionDate.timeIntervalSince1970)
-        let slotKey = Int(slotStart.timeIntervalSince1970)
-        return "slot-\(sectionKey)-\(slotKey)"
-    }
+// The marker belongs to the vertical scroll view, even when cards need an inner horizontal one.
+// An empty first layout is provisional. Scroll again only when real timed events arrive.
+private struct TimelineOpeningMarker: View {
+    let day: Date
+    let opening: DayGrid.Opening
+    let header: Double
+    let proxy: ScrollViewProxy
+    @State private var positioned = false
+    private var target: String { "timeline-opening-\(day.timeIntervalSince1970)" }
 
-    private func startOfSlot(containing date: Date, calendar: Calendar) -> Date? {
-        let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
-        guard
-            let hour = components.hour,
-            let minute = components.minute
-        else {
-            return nil
+    var body: some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(width: 1, height: max(0, opening.offset - header))
+            Color.clear.frame(width: 1, height: 1).id(target)
         }
-
-        let snappedMinute = (minute / slotDurationMinutes) * slotDurationMinutes
-        return calendar.date(
-            from: DateComponents(
-                year: components.year,
-                month: components.month,
-                day: components.day,
-                hour: hour,
-                minute: snappedMinute,
-                second: 0
-            )
-        )
-    }
-
-    private func scrollToCurrentSlotIfNeeded(proxy: ScrollViewProxy) {
-        guard !hasAutoScrolledToCurrentSlot else { return }
-        guard let id = scrollAnchorSlotID() else { return }
-
-        hasAutoScrolledToCurrentSlot = true
-        DispatchQueue.main.async {
-            withAnimation(.easeInOut(duration: 0.2)) {
-                proxy.scrollTo(id, anchor: .top)
-            }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: opening.meeting != nil) {
+            guard !positioned else { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            proxy.scrollTo(target, anchor: .top)
+            positioned = opening.meeting != nil
         }
-    }
-
-    // Returns the slot 2 hours before current time so that after scrolling
-    // the current moment appears lower on the timeline with more context above.
-    private func scrollAnchorSlotID() -> String? {
-        let now = Date()
-        let calendar = AppTimeZone.calendar
-        guard let section = sections.first else { return nil }
-        let start = calendar.startOfDay(for: section.date)
-        let morning = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: start) ?? start
-        let first = section.timedEvents.map(\.startDate).min() ?? morning
-        let anchorTime = calendar.isDate(section.date, inSameDayAs: now) && !workHoursOnly
-            ? max(start, now.addingTimeInterval(-2 * 60 * 60)) : max(start, min(first, morning))
-        guard let slotStart = startOfSlot(containing: anchorTime, calendar: calendar) else {
-            return nil
-        }
-        return slotID(for: section.date, slotStart: slotStart)
+        .onDisappear { positioned = false }
     }
 }

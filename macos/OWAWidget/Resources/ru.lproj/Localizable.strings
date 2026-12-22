@@ -137,6 +137,7 @@
 "preferences.updates.checkNow" = "Проверить сейчас";
 
 "update.banner.title" = "Доступна %@";
+"updates.check" = "Проверить обновление приложения";
 "update.banner.action.install" = "Установить";
 "update.banner.action.skip" = "Пропустить эту версию";
 
@@ -145,7 +146,7 @@
 
 "menu.new.meeting" = "Новая встреча";
 "menu.copy.diagnostics" = "Скопировать диагностику";
-"popover.sync.now" = "Синхронизировать";
+"popover.sync.now" = "Синхронизировать календарь";
 "popover.settings" = "Настройки";
 "popover.quit" = "Выйти";
 "popover.no.accounts.title" = "Аккаунты не настроены";
@@ -206,6 +207,9 @@
 "meeting.attendees.status.noresponse" = "Не ответил";
 "meeting.attendees.status.organizerOnly" = "Статусы ответов видны только организатору встречи";
 
+"meeting.attendance.accepted" = "Встреча принята";
+"meeting.attendance.unconfirmed" = "Вы не подтвердили присутствие на встрече";
+"meeting.attendance.declined" = "Вы отклонили встречу";
 "meeting.rsvp.accept" = "Принять";
 "meeting.rsvp.tentative" = "Под вопросом";
 "meeting.rsvp.decline" = "Отклонить";

@@ -139,10 +139,10 @@ struct PopoverView: View {
     private func title(_ item: Action) -> String {
         switch item {
         case .focus: "Focus Time"
-        case .chart: localization.copy("Аналитика", "Analytics")
+        case .chart: localization.copy("Аналитика в виджете", "Analytics in widget")
         case .add: localization.tr("popover.new.meeting")
         case .search: localization.tr("popover.search")
-        case .sync: localization.tr("popover.sync.now")
+        case .sync: localization.tr(service.syncStatus.isAuthenticationRequired ? "popover.retry.help" : "popover.sync.now")
         case .settings: localization.tr("popover.settings")
         case .demo: service.isDemo ? localization.copy("Демо в большом окне", "Demo in a large window")
                                    : localization.copy("Демо в виджете", "Demo in widget")
@@ -165,6 +165,7 @@ struct PopoverView: View {
         case .search: toggleSearch()
         case .sync:
             if service.isDemo { Task { await service.reloadDemo() } }
+            else if service.syncStatus.isAuthenticationRequired { service.retryAfterAuthBlock() }
             else { service.syncNow() }
         case .settings: openSettings()
         case .demo:
@@ -182,7 +183,7 @@ struct PopoverView: View {
             case .chart: showChart
             case .add: showAdd && !service.isDemo
             case .search: showSearch
-            case .sync: showSync
+            case .sync: showSync || service.syncStatus.needsManualRetry
             case .demo, .quit: false
             case .settings: true
             }
@@ -216,8 +217,12 @@ struct PopoverView: View {
                         ProgressView().controlSize(.small).frame(width: 24, height: 22)
                     } else {
                         Image(systemName: item.rawValue).frame(width: 24, height: 22)
+                            .foregroundStyle(item == .chart && showAnalytics ? PlannerTint.current : Color.primary)
+                            .background(item == .chart && showAnalytics ? PlannerTint.current.opacity(0.13) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 5))
                     }
                 }
+                .accessibilityIdentifier("planner.toolbar." + item.rawValue)
                 .help(title(item)).accessibilityLabel(title(item)).disabled(disabled(item))
             }
             Button {
@@ -230,7 +235,7 @@ struct PopoverView: View {
             .keyboardShortcut("k", modifiers: .command)
             .help(localization.copy("Команды · ⌘K", "Commands · ⌘K")).disabled(service.bookingFocus)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.borderless)
         .padding(.horizontal, contentHorizontalPadding).padding(.vertical, 7)
         .accessibilitySortPriority(selectedEvent == nil ? 1 : 0)
     }
@@ -374,9 +379,10 @@ struct PopoverView: View {
                                 openings: ready && gaps ? day.available(after: clock.date.addingTimeInterval(60)) : [],
                                 reserve: { suggested = $0; focusOpen = true },
                                 contentHorizontalPadding: contentHorizontalPadding,
-                                selectedEventID: selectedEvent?.id,
+                                selectedEvent: selectedEvent,
                                 onSelect: selectEvent,
-                                workHoursOnly: service.isDemo
+                                workHoursOnly: service.isDemo,
+                                popup: true
                             ).id(tint)
                         }
                     }
@@ -408,6 +414,11 @@ struct PopoverView: View {
                 .accessibilityAddTraits(.isModal)
                 .accessibilitySortPriority(100)
             }
+        }
+        .onReceive(service.$events) { events in
+            guard let selectedEvent, let live = selectedEvent.currentOccurrence(in: events),
+                  live != selectedEvent else { return }
+            self.selectedEvent = live
         }
         .animation(.easeInOut(duration: 0.18), value: selectedEvent?.id)
     }
@@ -493,34 +504,16 @@ struct PopoverView: View {
                         Button(localization.copy("Настроить Exchange", "Connect Exchange")) { openSettings() }
                             .buttonStyle(.link).disabled(service.bookingFocus)
                     }
+                } else if service.syncStatus.isOfflineCached {
+                    let status = localization.syncStatusText(service.syncStatus, relativeTo: context.date)
+                    Image(systemName: "wifi.slash")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                        .accessibilityLabel(status)
+                        .help(status)
                 } else {
                     Text(localization.syncStatusText(service.syncStatus, relativeTo: context.date))
                         .lineLimit(1)
-                }
-
-                if service.syncStatus.isOfflineCached {
-                    Image(systemName: "wifi.slash")
-                        .font(.system(size: 9))
-                        .foregroundStyle(.orange)
-                }
-
-                // Inline retry next to the status, so the user doesn't have to find the
-                // toolbar refresh. For an auth block, route through the breaker-lifting retry
-                // (a plain sync would be skipped); otherwise a normal manual sync.
-                if service.syncStatus.isAuthenticationRequired || service.syncStatus.isOfflineCached {
-                    Button(localization.tr("popover.retry")) {
-                        if service.syncStatus.isAuthenticationRequired {
-                            service.retryAfterAuthBlock()
-                        } else {
-                            service.syncNow()
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .help(service.syncStatus.isAuthenticationRequired
-                        ? localization.tr("popover.retry.help")
-                        : localization.tr("popover.sync.now"))
                 }
 
                 Spacer(minLength: 8)
@@ -667,16 +660,6 @@ struct PopoverView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Button(localization.tr("popover.retry")) {
-                // When auth is latched, syncNow() is a no-op (the breaker guard skips it), so
-                // route through the breaker-lifting retry instead — same action as the footer.
-                if service.syncStatus.isAuthenticationRequired {
-                    service.retryAfterAuthBlock()
-                } else {
-                    service.syncNow()
-                }
-            }
-            .font(.system(size: 12))
         }
         .padding(24)
         .frame(maxWidth: .infinity)

@@ -45,6 +45,14 @@ enum SyncStatus: Sendable {
         return false
     }
 
+    // Keep recovery available in the header even when normal refresh is hidden.
+    var needsManualRetry: Bool {
+        switch self {
+        case .offlineCached, .authenticationRequired, .error: true
+        case .idle, .syncing, .lastSynced, .certificateTrustRequired: false
+        }
+    }
+
     var isOfflineCached: Bool {
         if case .offlineCached = self { return true }
         return false

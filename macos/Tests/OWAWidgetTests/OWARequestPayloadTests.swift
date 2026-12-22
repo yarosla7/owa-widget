@@ -120,22 +120,6 @@ final class OWARequestPayloadTests: XCTestCase {
             ),
             .milliseconds(1_500)
         )
-        XCTAssertEqual(
-            OWAStartupRetryPolicy.delayBeforeRetry(
-                attempt: 4,
-                error: error,
-                afterFreshAuth: true
-            ),
-            .seconds(10)
-        )
-        XCTAssertEqual(
-            OWAStartupRetryPolicy.delayBeforeRetry(
-                attempt: 5,
-                error: error,
-                afterFreshAuth: true
-            ),
-            .seconds(20)
-        )
         XCTAssertNil(
             OWAStartupRetryPolicy.delayBeforeRetry(
                 attempt: 0,
@@ -153,7 +137,7 @@ final class OWARequestPayloadTests: XCTestCase {
 
         XCTAssertNil(
             OWAStartupRetryPolicy.delayBeforeRetry(
-                attempt: 6,
+                attempt: 2,
                 error: error,
                 afterFreshAuth: true
             )

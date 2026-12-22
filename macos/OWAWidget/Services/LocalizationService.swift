@@ -166,7 +166,7 @@ final class LocalizationService: ObservableObject {
 
     private func plural(key: String, count: Int) -> String {
         let format = localizedString(forKey: key)
-        return String.localizedStringWithFormat(format, count)
+        return String(format: format, locale: locale, arguments: [count])
     }
 
     private func dayAndMonthLabel(for date: Date, calendar: Calendar) -> String {
