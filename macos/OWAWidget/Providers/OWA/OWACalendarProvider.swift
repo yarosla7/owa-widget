@@ -38,8 +38,13 @@ actor OWACalendarProvider: CalendarProvider {
     }
 
     func respondToMeeting(_ event: CalendarEvent, action: MeetingResponseAction) async throws {
-        guard let changeKey = event.changeKey else { throw OWAError.invalidResponse }
-        try await client.respondToMeeting(itemId: event.id, changeKey: changeKey, action: action)
+        // `CalendarService` already requires a `ChangeKey` for a reply. The id alone is enough
+        // for the server to resolve the current version, so a missing key is not fatal here.
+        try await client.respondToMeeting(itemId: event.id, changeKey: event.changeKey, action: action)
+    }
+
+    func proposeTime(_ event: CalendarEvent, interval: DateInterval) async throws {
+        try await client.respondToMeeting(itemId: event.id, changeKey: event.changeKey, action: .tentative, proposal: interval)
     }
 
     func fetchDetails(for event: CalendarEvent) async throws -> CalendarEventDetails {

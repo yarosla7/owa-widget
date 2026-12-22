@@ -17,10 +17,6 @@ RELEASE_NOTES_FILE := RELEASE_NOTES.md
 DIST_DIR := dist
 WATCH_DEBOUNCE ?= 2
 
-# Sparkle artifacts produced by `swift package resolve` for the SPM binaryTarget.
-SPARKLE_ARTIFACTS_DIR := .build/artifacts/sparkle/Sparkle
-SPARKLE_FRAMEWORK     := $(SPARKLE_ARTIFACTS_DIR)/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework
-
 .PHONY: build bundle release-bundle validate-release-notes test release-package run kill clean watch logs help
 
 ## Validate latest release notes structure (RU/EN)
@@ -52,9 +48,10 @@ bundle: build
 	rm -rf "$(APP_PATH)/$(APP_NAME)_$(APP_NAME).bundle"; \
 	cp "$$BINARY" "$(APP_PATH)/Contents/MacOS/$(APP_NAME)"; \
 	cp $(INFO_PLIST) $(APP_PATH)/Contents/; \
+	cp LICENSE "$(APP_PATH)/Contents/Resources/LICENSE.txt"; \
 	VERSION=$$(tr -d '[:space:]' < "$(VERSION_FILE)"); \
 	[ -n "$$VERSION" ] || (echo "$(VERSION_FILE) is empty" && exit 1); \
-	BUILD_NUMBER=$$(git rev-list --count HEAD 2>/dev/null || echo "1"); \
+	BUILD_NUMBER=$${LOCAL_BUILD_NUMBER:-$$(git rev-list --count HEAD 2>/dev/null || echo "1")}; \
 	case "$$BUILD_NUMBER" in \
 	  ''|*[!0-9]*) BUILD_NUMBER=1 ;; \
 	esac; \
@@ -70,44 +67,22 @@ ifneq ($(APP_BUNDLE_ID),com.owawidget.MacOwaWidget)
 	@mv "$(APP_PATH)/Contents/MacOS/$(APP_NAME)" "$(APP_PATH)/Contents/MacOS/OWAPlanner"
 	@/usr/libexec/PlistBuddy -c "Set :CFBundleExecutable OWAPlanner" "$(APP_PATH)/Contents/Info.plist"
 endif
-	@/usr/libexec/PlistBuddy -c "Delete :SUFeedURL" "$(APP_PATH)/Contents/Info.plist"
-	@/usr/libexec/PlistBuddy -c "Set :SUEnableAutomaticChecks false" "$(APP_PATH)/Contents/Info.plist"
+	@if [ -n "$$OWA_UPDATE_PUBLIC_KEY" ]; then \
+		printf '%s' "$$OWA_UPDATE_PUBLIC_KEY" | grep -Eq '^[A-Za-z0-9+/]{43}=$$' || exit 1; \
+		/usr/libexec/PlistBuddy -c "Set :OWAUpdatePublicKey $$OWA_UPDATE_PUBLIC_KEY" "$(APP_PATH)/Contents/Info.plist"; fi
 	@printf 'APPL????' > $(APP_PATH)/Contents/PkgInfo
-	@# Embed Sparkle.framework so the auto-updater works at runtime.
-	@if [ ! -d "$(SPARKLE_FRAMEWORK)" ]; then \
-	  echo "Sparkle.framework not found at $(SPARKLE_FRAMEWORK)."; \
-	  echo "Run 'swift package resolve' once to download Sparkle's binary artifact."; \
-	  exit 1; \
-	fi
 	@if [ -d "$$($(SWIFT) build $(SWIFT_BUILD_ARGS) --show-bin-path)/KeyboardShortcuts_KeyboardShortcuts.bundle" ]; then \
 		ditto "$$($(SWIFT) build $(SWIFT_BUILD_ARGS) --show-bin-path)/KeyboardShortcuts_KeyboardShortcuts.bundle" "$(APP_PATH)/Contents/Resources/KeyboardShortcuts_KeyboardShortcuts.bundle"; fi
 	@rm -rf "$(APP_PATH)/Contents/Frameworks/Sparkle.framework"
-	@ditto "$(SPARKLE_FRAMEWORK)" "$(APP_PATH)/Contents/Frameworks/Sparkle.framework"
-	@# Sign nested helpers + framework first, then the app, all with the same identity.
-	@# Note: hardened runtime (--options runtime) is intentionally NOT used here.
-	@# With ad-hoc identities (CODE_SIGN_IDENTITY=-) hardened runtime enables
-	@# library validation, which then refuses to load Sparkle.framework because
-	@# its embedded ad-hoc signature has no Team ID matching the host process.
-	@codesign --sign "$(CODE_SIGN_IDENTITY)" --force --deep \
-	  "$(APP_PATH)/Contents/Frameworks/Sparkle.framework"
-	codesign --sign "$(CODE_SIGN_IDENTITY)" --entitlements $(ENTITLEMENTS) --force --deep $(APP_PATH)
+	codesign --sign "$(CODE_SIGN_IDENTITY)" --entitlements $(ENTITLEMENTS) --force $(SIGN_OPTIONS) $(APP_PATH)
 	@echo "✓ Bundle ready: $(APP_PATH)"
 
 ## Release .app bundle: universal binary (Apple Silicon + Intel)
 release-bundle:
-	@$(MAKE) bundle SWIFT_BUILD_ARGS="$(RELEASE_SWIFT_BUILD_ARGS)"
-	@lipo -info "$(APP_PATH)/Contents/MacOS/OWAPlanner" | grep -q 'x86_64' || \
-	  (echo "Release binary missing x86_64 (Intel). Check SWIFT_BUILD_ARGS." >&2 && exit 1)
-	@lipo -info "$(APP_PATH)/Contents/MacOS/OWAPlanner" | grep -q 'arm64' || \
-	  (echo "Release binary missing arm64 (Apple Silicon). Check SWIFT_BUILD_ARGS." >&2 && exit 1)
-	@echo "✓ Universal binary: $$(lipo -info "$(APP_PATH)/Contents/MacOS/OWAPlanner" | sed 's/.*: //')"
+	@$(MAKE) bundle APP_PATH=Build/Live/OWAWidget.app APP_BUNDLE_ID=com.owawidget.MacOwaWidget SWIFT_BUILD_ARGS="-c release $(RELEASE_SWIFT_BUILD_ARGS)" SIGN_OPTIONS="--options runtime --timestamp"
+	@lipo Build/Live/OWAWidget.app/Contents/MacOS/OWAWidget -verify_arch x86_64 arm64
 
-## Build .app and package release zip + appcast.xml.
-## Internally delegates to scripts/package_release.sh which:
-##   1) builds the bundle (re-invokes this Makefile's bundle target),
-##   2) creates the versioned zip,
-##   3) EdDSA-signs it via Sparkle's sign_update,
-##   4) emits dist/appcast.xml with the resulting signature/length.
+## Build and sign a universal archive. Never publish here.
 release-package: validate-release-notes test
 	@test -f $(VERSION_FILE) || (echo "Missing $(VERSION_FILE)" && exit 1)
 	@test -f $(RELEASE_NOTES_FILE) || (echo "Missing $(RELEASE_NOTES_FILE)" && exit 1)
@@ -159,7 +134,7 @@ logs:
 
 help:
 	@echo "make build   — compile Swift sources"
-	@echo "make release-package — universal (arm64+x86_64) zip + appcast from VERSION"
+	@echo "make release-package — universal (arm64+x86_64) zip + detached signature from VERSION"
 	@echo "make run     — build, bundle and launch"
 	@echo "make watch   — auto-rebuild on file changes"
 	@echo "make logs    — show recent diagnostic logs"

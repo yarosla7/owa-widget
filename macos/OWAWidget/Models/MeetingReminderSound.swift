@@ -11,7 +11,7 @@ enum MeetingReminderSound: String, CaseIterable, Identifiable, Sendable {
     case ping = "Ping"
     case none = ""
 
-    static let `default`: MeetingReminderSound = .submarine
+    static let `default`: MeetingReminderSound = .purr
 
     var id: String { rawValue }
 

@@ -24,7 +24,7 @@ struct UpdateAvailableBannerView: View {
                     Button {
                         updateCheck.installUpdate()
                     } label: {
-                        Text(localization.tr("update.banner.action.install"))
+                        Text(updateCheck.usesFinder ? localization.copy("Скачать ZIP", "Download ZIP") : localization.tr("update.banner.action.install"))
                             .font(.system(size: 11, weight: .semibold))
                     }
                     .buttonStyle(.bordered)

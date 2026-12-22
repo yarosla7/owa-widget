@@ -17,7 +17,7 @@ struct OWAWidgetApp: App {
     @State private var demoRequested = false
     @State private var windowRequest = PlannerWindowRequest()
     private var showingSample: Bool { calendarService.accounts.isEmpty || demoRequested }
-    @StateObject private var updateCheckService = UpdateCheckService(createUpdater: false)
+    @StateObject private var updateCheckService = UpdateCheckService()
     @StateObject private var appearanceService = AppearanceService()
 
     // Static: one delegate instance survives across App struct re-evaluations.

@@ -1,3 +1,83 @@
+## v1.0.50 - 2026-12-23
+
+### RU
+
+#### Что изменилось
+
+- В карточке встречи подсвечивается только ваш текущий ответ. Без ответа все три кнопки нейтральные. Статус обновляется сразу после подтверждения от Exchange.
+- В мини-виджете и полном окне вместо подсказки о серии отображается статус участия. Ссылка «Открыть в Outlook» осталась.
+- Отменённая встреча и её замена занимают разные колонки. Отменённые встречи не мешают бронировать Focus Time.
+- Исправлены ответы на приглашения и создание Focus Time через OWA. При восстановлении связи виджет заново загружает участников. Ответы без подтверждения автоматически не повторяются.
+
+#### Установка
+
+Этот выпуск предназначен для ручной установки. Он содержит локальную подпись ad hoc без Developer ID и нотариализации Apple. macOS может запретить запуск. Если проверка системы не пройдена, оставьте установленную версию и не отключайте защиту.
+
+1. Для macOS 13 и новее на Apple Silicon и Intel скачайте `OWAWidget-v1.0.50-macos.zip` и `SHA256SUMS.txt` из [выпуска macos-manual-v1.0.50](https://github.com/yarosla7/owa-widget/releases/tag/macos-manual-v1.0.50).
+2. В папке загрузки выполните `shasum -a 256 -c SHA256SUMS.txt`. Контрольная сумма позволяет проверить целостность архива. Она не подтверждает личность издателя.
+3. Сохраните копию предыдущего приложения, распакуйте архив, закройте виджет и замените `OWAWidget.app` в «Программах». Удалять настройки и учётные записи не нужно.
+4. Кнопка «Обновить» проверяет отдельный канал подписанных выпусков. Этот архив через неё не устанавливается. Для перехода на подписанные обновления потребуется один раз вручную установить сборку с ключом проверки.
+
+### EN
+
+#### What changed
+
+- Only your current reply is highlighted. Unanswered invitations have three neutral buttons. An open invitation updates when Exchange acknowledges a reply.
+- Both the menu bar and the full window show attendance status and retain the Open in Outlook link.
+- Cancelled invitations and their replacements use separate columns. Cancelled meetings do not block Focus Time.
+- Fixed replies and Focus Time over OWA. Attendees reload on reconnection. Unconfirmed writes are never automatically replayed.
+
+#### Installation
+
+This manual build has an ad hoc signature and no Apple Developer ID or notarization. macOS may block it. If that happens, keep your previous version and leave system protections enabled.
+
+1. On macOS 13 or later, download the universal `OWAWidget-v1.0.50-macos.zip` and `SHA256SUMS.txt` from [macos-manual-v1.0.50](https://github.com/yarosla7/owa-widget/releases/tag/macos-manual-v1.0.50).
+2. In your download directory, run `shasum -a 256 -c SHA256SUMS.txt`. This checks archive integrity only. It does not authenticate the publisher.
+3. Keep a backup of your previous app. Extract the archive, quit the widget and replace `OWAWidget.app` in Applications. Keep your preferences and accounts.
+4. The Update button checks the separate signed channel. This archive is manual only. To switch to signed updates, install a build containing the verification key manually once.
+
+## v1.0.49 - 2026-12-21
+
+### RU
+
+#### Что изменилось
+
+- При открытии календаря видна текущая или ближайшая встреча и примерно час перед ней. Если встречи загрузились с задержкой, виджет сам прокрутит расписание. Последующие обновления сохранят выбранную вручную позицию.
+- Две одновременные встречи показаны рядом. При трёх и более пересечениях в маленьком виджете карточки идут лесенкой. В полном окне остаются колонки.
+- Аналитика открывается в самом виджете. В настройках можно скрыть счётчики приглашений и пересечений.
+- Для синхронизации календаря используйте стрелку вверху. Если виджет показывает сохранённые встречи офлайн, внизу появляется значок перечёркнутого Wi-Fi. Подробности доступны при наведении.
+- Для напоминаний по умолчанию выбран Purr. Ранее выбранный звук и режим «Без звука» сохраняются.
+- В разделе «О приложении» появились номер сборки, ссылка на репозиторий и кнопка «Обновить». Установка новой версии требует подтверждения.
+
+#### Установка
+
+Этот выпуск предназначен для ручной установки. Он содержит локальную подпись ad hoc без Developer ID и нотариализации Apple. macOS может запретить запуск. Если проверка системы не пройдена, оставьте установленную версию и не отключайте защиту.
+
+1. Для macOS 13 и новее на Apple Silicon и Intel скачайте `OWAWidget-v1.0.49-macos.zip` и `SHA256SUMS.txt` из [выпуска macos-manual-v1.0.49](https://github.com/yarosla7/owa-widget/releases/tag/macos-manual-v1.0.49).
+2. В папке загрузки выполните `shasum -a 256 -c SHA256SUMS.txt`. Контрольная сумма позволяет проверить целостность архива. Она не подтверждает личность издателя.
+3. Сохраните копию предыдущего приложения, распакуйте архив, закройте виджет и замените `OWAWidget.app` в «Программах». Удалять настройки и учётные записи не нужно.
+4. Кнопка «Обновить» проверяет отдельный канал подписанных выпусков. Этот архив через неё не устанавливается. Для перехода на подписанные обновления потребуется один раз вручную установить сборку с ключом проверки.
+
+### EN
+
+#### What's Changed
+
+- The calendar opens near the current or next meeting with about an hour of context. It handles delayed loading and preserves manual scrolling on subsequent refreshes.
+- Two overlapping meetings appear side by side. The popup staggers groups of three or more, while the full window keeps columns.
+- Analytics opens inside the popup. Invitation and overlap counters can be hidden in settings.
+- Use the top arrow to sync the calendar. When cached meetings are shown offline, hover over the crossed-out Wi-Fi icon for details.
+- New reminders default to Purr. Existing sound preferences, including silent mode, are preserved.
+- About shows the build number, repository link and Update button. Installation requires confirmation.
+
+#### Installation
+
+This manual build has an ad hoc signature and no Apple Developer ID or notarization. macOS may block it. If that happens, keep your previous version and leave system protections enabled.
+
+1. On macOS 13 or later, download the universal `OWAWidget-v1.0.49-macos.zip` and `SHA256SUMS.txt` from [macos-manual-v1.0.49](https://github.com/yarosla7/owa-widget/releases/tag/macos-manual-v1.0.49).
+2. In your download directory, run `shasum -a 256 -c SHA256SUMS.txt`. This checks archive integrity only. It does not authenticate the publisher.
+3. Keep a backup of your previous app. Extract the archive, quit the widget and replace `OWAWidget.app` in Applications. Keep your preferences and accounts.
+4. The Update button checks the separate signed channel. This archive is manual only. To switch to signed updates, install a build containing the verification key manually once.
+
 ## v1.0.48 - 2026-08-11
 
 ### RU
@@ -13,13 +93,7 @@
 #### Установка
 
 1. Переместите `OWAWidget.app` в `/Applications`.
-2. Снимите quarantine-атрибуты (нужно только при первой установке):
-
-```bash
-xattr -dr com.apple.quarantine /Applications/OWAWidget.app
-```
-
-3. Все последующие обновления устанавливаются автоматически через кнопку «Установить» внутри приложения.
+2. При предупреждении Gatekeeper остановите установку и проверьте подпись.
 
 ### EN
 
@@ -34,13 +108,7 @@ xattr -dr com.apple.quarantine /Applications/OWAWidget.app
 #### Installation
 
 1. Move `OWAWidget.app` to `/Applications`.
-2. Remove the quarantine attributes (only needed on the first install):
-
-```bash
-xattr -dr com.apple.quarantine /Applications/OWAWidget.app
-```
-
-3. All subsequent updates install automatically via the “Install” button inside the app.
+2. Stop if Gatekeeper blocks installation and verify the signature.
 
 ## v1.0.47 - 2026-07-06
 

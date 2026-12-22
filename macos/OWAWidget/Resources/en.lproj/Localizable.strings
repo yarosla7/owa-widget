@@ -137,6 +137,7 @@
 "preferences.updates.checkNow" = "Check now";
 
 "update.banner.title" = "%@ available";
+"updates.check" = "Check for app updates";
 "update.banner.action.install" = "Install";
 "update.banner.action.skip" = "Skip this version";
 
@@ -145,7 +146,7 @@
 
 "menu.new.meeting" = "New Meeting";
 "menu.copy.diagnostics" = "Copy diagnostics";
-"popover.sync.now" = "Sync now";
+"popover.sync.now" = "Sync calendar";
 "popover.settings" = "Settings";
 "popover.quit" = "Quit";
 "popover.no.accounts.title" = "No accounts configured";
@@ -206,6 +207,9 @@
 "meeting.attendees.status.noresponse" = "No response";
 "meeting.attendees.status.organizerOnly" = "Response statuses are visible to the meeting organizer only";
 
+"meeting.attendance.accepted" = "Meeting accepted";
+"meeting.attendance.unconfirmed" = "You haven’t confirmed your attendance";
+"meeting.attendance.declined" = "You declined the meeting";
 "meeting.rsvp.accept" = "Accept";
 "meeting.rsvp.tentative" = "Tentative";
 "meeting.rsvp.decline" = "Decline";

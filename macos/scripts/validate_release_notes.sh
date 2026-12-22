@@ -2,7 +2,6 @@
 set -euo pipefail
 
 notes_file="${1:-RELEASE_NOTES.md}"
-required_quarantine_command="xattr -dr com.apple.quarantine /Applications/OWAWidget.app"
 
 if [[ ! -f "$notes_file" ]]; then
   echo "Missing release notes file: $notes_file"
@@ -55,9 +54,8 @@ if ! printf '%s\n' "$latest_block" | rg "^\s*#### Installation$" >/dev/null; the
   exit 1
 fi
 
-quarantine_count="$(printf '%s\n' "$latest_block" | rg -F "$required_quarantine_command" -c)"
-if [[ "$quarantine_count" -lt 2 ]]; then
-  echo "Latest version section must include '$required_quarantine_command' in both RU and EN installation sections."
+if printf '%s\n' "$latest_block" | grep -Eq 'xattr[[:space:]]+-[^ ]*d|spctl[[:space:]]+--master-disable'; then
+  echo "Release notes must preserve Gatekeeper checks."
   exit 1
 fi
 
