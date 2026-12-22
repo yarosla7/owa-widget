@@ -1,0 +1,379 @@
+.mcp-setup {
+    width: min(360px, calc(100% - 24px));
+    margin: auto;
+    padding: 18px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    color: var(--fg);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    line-height: 1.45;
+}
+.mcp-setup::backdrop {
+    background: rgb(0 0 0 / 40%);
+}
+.mcp-setup h2 {
+    margin: 18px 0 6px;
+    font-size: 19px;
+}
+.mcp-setup p {
+    margin: 0 0 14px;
+    font-size: 12px;
+}
+.mcp-setup label {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 13px 0;
+    border-top: 1px solid var(--line);
+}
+.mcp-setup input {
+    margin-top: 2px;
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    accent-color: var(--accent);
+}
+.mcp-setup .hint {
+    display: block;
+    margin-top: 4px;
+}
+.mcp-setup .row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: flex-end;
+}
+.mcp-setup .mcp-scope {
+    padding: 10px;
+    border-radius: 7px;
+    background: var(--accent-soft);
+}
+
+/* The tray popup prioritizes the next meeting and a readable agenda.
+   Full calendar grids and the shared meeting detail keep their own layout. */
+.popup-head {
+    padding: 10px 10px 4px 15px;
+    gap: 2px;
+}
+
+.popup-head h1 {
+    min-width: 0;
+    white-space: nowrap;
+}
+
+.popup-head .icon-btn {
+    width: 30px;
+    height: 30px;
+}
+
+@media (max-width: 335px) {
+    .popup-head .demo-chip {
+        display: none;
+    }
+    .popup-head {
+        padding-inline: 8px;
+        gap: 0;
+    }
+}
+
+.popup .datenav {
+    padding: 0 10px 8px;
+}
+
+.popup .banner {
+    flex-shrink: 0;
+    margin: 0 12px 8px;
+    padding: 10px 12px 10px 15px;
+    border-radius: 10px;
+    box-shadow: inset 0 0 0 1px var(--line);
+    background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+}
+
+.popup .banner .eyebrow {
+    flex-wrap: wrap;
+    gap: 5px;
+    font-size: 11px;
+}
+
+.banner-kind {
+    margin-right: auto;
+    font-weight: 500;
+}
+
+.popup .banner .name {
+    display: -webkit-box;
+    overflow: hidden;
+    margin: 5px 0 7px;
+    font-size: 16px;
+    line-height: 1.3;
+    text-align: left;
+    width: 100%;
+    overflow-wrap: anywhere;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+}
+
+.popup .banner .actions {
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.popup .banner .actions > .sec {
+    min-width: 100px;
+    flex: 1 1 105px;
+    font-size: 12px;
+    line-height: 17px;
+}
+
+.popup .banner .actions .nowrap {
+    display: block;
+}
+
+.popup .banner .btn {
+    justify-content: center;
+    min-height: 32px;
+    padding: 5px 12px;
+    font-size: 12px;
+}
+
+.popup-actions,
+.popup-overview {
+    position: fixed;
+    inset: 52px 12px auto auto;
+    width: min(260px, calc(100% - 24px));
+    max-height: calc(100% - 68px);
+    overflow-y: auto;
+    margin: 0;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    color: var(--fg);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+}
+
+.popup-action {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 36px;
+    padding: 8px 10px;
+    border-radius: 5px;
+    text-align: left;
+}
+
+.popup-action:hover {
+    background: var(--hover);
+}
+
+.popup-menu-divider {
+    height: 1px;
+    margin: 5px 4px;
+    background: var(--line);
+}
+
+.popup-overview {
+    width: calc(100% - 24px);
+    padding: 8px;
+}
+
+.popup-overview-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px 8px;
+}
+
+.popup-overview-head h2 {
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.popup-overview .productivity-card {
+    margin: 6px 0;
+}
+
+.popup-agenda {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.agenda-heading {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 16px 8px;
+}
+
+.agenda-heading h2 {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.agenda-heading > .sec {
+    font-size: 11px;
+}
+
+.agenda-calendar {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: auto;
+    padding: 4px;
+    border-radius: 4px;
+    color: var(--accent);
+    font-size: 12px;
+}
+
+.agenda-calendar:hover {
+    background: var(--hover);
+}
+
+.agenda-rows {
+    flex: 1;
+    min-height: 0;
+    padding: 0 12px 12px;
+}
+
+.agenda-past > summary {
+    padding: 8px 4px;
+    color: var(--fg2);
+    font-size: 12px;
+}
+
+.agenda-past .agenda-meeting {
+    color: var(--fg2);
+}
+
+.agenda-gap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 52px;
+    padding: 5px 4px;
+    font-size: 12px;
+    color: var(--fg2);
+}
+.agenda-gap:hover {
+    color: var(--accent);
+}
+
+.agenda-meeting {
+    position: relative;
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid var(--line);
+}
+
+.agenda-meeting-main {
+    display: grid;
+    flex: 1;
+    grid-template-columns: 46px minmax(0, 1fr);
+    gap: 6px;
+    min-width: 0;
+    min-height: 56px;
+    padding: 9px 4px;
+    border-radius: 6px;
+    text-align: left;
+}
+
+.agenda-meeting-main:hover {
+    background: var(--hover);
+}
+
+.agenda-time {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    padding-left: 8px;
+    border-left: 3px solid var(--c, var(--accent));
+    font-size: 12px;
+}
+
+.agenda-time time:first-child {
+    font-weight: 600;
+}
+
+.agenda-time time:last-child {
+    color: var(--fg2);
+    font-size: 11px;
+}
+
+.agenda-info {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.agenda-title {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+}
+
+.agenda-title .ico {
+    display: inline;
+    margin-left: 5px;
+}
+
+.agenda-meta {
+    overflow: hidden;
+    color: var(--fg2);
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.agenda-status,
+.agenda-conflict {
+    font-size: 11px;
+}
+
+.agenda-conflict {
+    color: var(--warn);
+}
+
+.agenda-meeting.cancelled .agenda-title,
+.agenda-meeting.declined .agenda-title {
+    text-decoration: line-through;
+}
+
+.agenda-join {
+    display: grid;
+    flex: 0 0 32px;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    margin-right: 2px;
+    border-radius: 6px;
+    color: var(--accent);
+}
+
+.agenda-join:hover {
+    background: var(--accent-soft);
+}
+
+.agenda-empty {
+    padding: 24px 12px;
+    color: var(--fg2);
+    text-align: center;
+    font-size: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .popup .pulse {
+        animation: none;
+    }
+}

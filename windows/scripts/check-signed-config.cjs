@@ -17,9 +17,17 @@ async function main() {
         assert.deepEqual(c.win.signtoolOptions.signingHashAlgorithms, ['sha256']);
         assert.equal(c.win.signtoolOptions.rfc3161TimeStampServer, env.OWA_TSA);
         assert.equal(c.win.requestedExecutionLevel, 'asInvoker');
+        assert.deepEqual(c.win.signExts, ['!owa-widget-mcp.exe']);
         assert.equal(c.nsis.perMachine, false);
         assert.equal(c.nsis.include, undefined);
         assert.equal(c.extraResources, undefined);
+        assert.deepEqual(c.win.extraResources, [
+            {
+                from: 'dist/mcp-standalone/${arch}',
+                to: 'mcp',
+                filter: ['owa-widget-mcp.exe', 'NODE-LICENSE.txt'],
+            },
+        ]);
         assert.equal(
             c.nsis.artifactName,
             arm ? 'OWA-Widget-Setup-${version}-arm64.${ext}' : 'OWA-Widget-Setup-${version}.${ext}',

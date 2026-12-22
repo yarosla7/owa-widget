@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { type McpAccess, type McpUiState } from '../shared/mcp';
+import { MCP_SETUP_DEFAULTS, type McpAccess, type McpUiState } from '../shared/mcp';
 import { type Snapshot } from '../shared/types';
 
 import { api } from './api';
@@ -10,10 +10,11 @@ import { McpAdapterSetup } from './McpAdapterSetup';
 const TEXT = {
     ru: {
         enable: 'Разрешить доступ через Local MCP',
-        titles: 'Разрешить названия встреч (необязательно)',
-        scope: 'Только чтение времени и занятости из уже загруженных встреч. Данные неполные: пустой список не означает, что время свободно. Нет изменения календаря, участников, описаний, ссылок и личных заметок.',
+        titles: 'Показывать названия встреч',
+        summary: 'Сводка по встречам для агента',
+        scope: 'Чтение загруженных встреч с учётом разрешений ниже. Пустой список не гарантирует, что время свободно. Изменение календаря, участники, описания, ссылки и заметки недоступны.',
         consent:
-            'По умолчанию выключено. Изменения применяются сразу, без кнопки «Сохранить». Включение доступа и разрешение названий требуют системного подтверждения Windows. Выключение сразу прекращает доступ.',
+            'Для нового аккаунта заранее выбраны Local MCP, сводка и названия встреч. Расширение доступа требует системного подтверждения. Выключение действует сразу.',
         privacy: 'Режим приватности скрывает названия, даже если доступ к ним разрешен.',
         provider:
             'AI-клиент может передать прочитанные данные своему провайдеру. Используйте подключение только в соответствии с политикой вашей компании.',
@@ -24,7 +25,7 @@ const TEXT = {
         adapterMissing: 'MCP-адаптер еще не установлен',
         adapterFolder: 'Папка MCP-адаптера',
         adapterInstall:
-            'Скачайте MCP ZIP для вашей архитектуры из релиза OWA Widget. Распакуйте архив в указанную папку (создайте ее, если нужно) и нажмите «Обновить состояние».',
+            'Адаптер входит в установщик. Проверьте установку виджета и нажмите «Обновить состояние».',
         loading: 'Проверяем состояние Local MCP…',
         applying: 'Применяем разрешения…',
         running: 'Local MCP работает',
@@ -43,10 +44,11 @@ const TEXT = {
     },
     en: {
         enable: 'Allow access through Local MCP',
-        titles: 'Allow meeting titles (optional)',
-        scope: 'Read-only access to time and availability from already loaded meetings. Results are incomplete: an empty list does not mean a time is free. No calendar changes, attendees, descriptions, links, or personal notes.',
+        titles: 'Show meeting titles',
+        summary: 'Meeting summary for the agent',
+        scope: 'Read-only access to loaded meetings with the permissions below. An empty list does not guarantee availability. No calendar changes, attendees, descriptions, links or notes.',
         consent:
-            'Off by default. Changes apply immediately, without the Save button. Enabling access or allowing titles requires a native Windows confirmation. Turning access off stops it immediately.',
+            'Local MCP, daily summaries and meeting titles are preselected for new accounts. Granting access requires native confirmation. Revocation is immediate.',
         privacy: 'Privacy mode hides titles even when access to them is allowed.',
         provider:
             'The AI client may send the data it reads to its provider. Use this connection only in accordance with your company policy.',
@@ -57,7 +59,7 @@ const TEXT = {
         adapterMissing: 'The MCP adapter is not installed yet',
         adapterFolder: 'MCP adapter folder',
         adapterInstall:
-            'Download the MCP ZIP for your architecture from the OWA Widget release. Extract it to this folder (create it if needed) and select Refresh status.',
+            'The adapter is included in the installer. Check your installation and select Refresh status.',
         loading: 'Checking Local MCP…',
         applying: 'Applying access settings…',
         running: 'Local MCP is running',
@@ -100,7 +102,11 @@ function controlsLocked(state: McpUiState | null, loading: boolean, busy: boolea
     return loading || busy || !state || browserDemo(state);
 }
 
-export function McpPanel({ snap }: { snap: Snapshot }) {
+export function McpPanel({ snap, reveal = false }: { snap: Snapshot; reveal?: boolean }) {
+    const section = useRef<HTMLElement>(null);
+    useEffect(() => {
+        if (reveal) section.current?.scrollIntoView({ block: 'start' });
+    }, [reveal]);
     const { lang } = useI18n(snap);
     const text = TEXT[lang];
     const [state, setState] = useState<McpUiState | null>(null);
@@ -189,7 +195,7 @@ export function McpPanel({ snap }: { snap: Snapshot }) {
     const configuration = state?.running ? state.configuration : '';
 
     return (
-        <section aria-label='Local MCP'>
+        <section aria-label='Local MCP' ref={section}>
             <h2>Local MCP</h2>
             <div className='card' aria-busy={loading || busy}>
                 <div className='setting-row'>
@@ -205,26 +211,33 @@ export function McpPanel({ snap }: { snap: Snapshot }) {
                         className='switch'
                         disabled={controlsDisabled}
                         onClick={() => {
-                            void changeAccess({ enabled: !enabled, allowTitles: false });
+                            void changeAccess(
+                                enabled
+                                    ? { enabled: false, allowTitles: false }
+                                    : MCP_SETUP_DEFAULTS,
+                            );
                         }}
                     />
                 </div>
-                <div className='setting-row'>
-                    <label>
-                        <input
-                            type='checkbox'
-                            checked={state?.access.allowTitles ?? false}
-                            disabled={controlsDisabled || !enabled}
-                            onChange={(event) => {
-                                void changeAccess({
-                                    enabled: true,
-                                    allowTitles: event.target.checked,
-                                });
-                            }}
-                        />{' '}
-                        {text.titles}
-                    </label>
-                </div>
+                {(['allowSummary', 'allowTitles'] as const).map((key) => (
+                    <div className='setting-row' key={key}>
+                        <label>
+                            <input
+                                type='checkbox'
+                                checked={state?.access[key] ?? false}
+                                disabled={controlsDisabled || !enabled}
+                                onChange={(event) => {
+                                    if (state)
+                                        void changeAccess({
+                                            ...state.access,
+                                            [key]: event.target.checked,
+                                        });
+                                }}
+                            />{' '}
+                            {key === 'allowSummary' ? text.summary : text.titles}
+                        </label>
+                    </div>
+                ))}
                 <div className='setting-row'>
                     <div className='hint'>{text.privacy}</div>
                 </div>

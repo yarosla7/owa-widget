@@ -9,6 +9,7 @@ import { type McpCalendarView } from '../src/main/mcp/catalog';
 import { McpController } from '../src/main/mcp/controller';
 import { DEFAULT_SETTINGS } from '../src/main/store.defaults';
 import { callBridge } from '../src/mcp/bridgeClient';
+import { MCP_SETUP_DEFAULTS, parseMcpAccess } from '../src/shared/mcp';
 import { participantGroupAccount } from '../src/shared/participantGroups';
 import { sanitizeUpdate } from '../src/shared/validate';
 
@@ -52,6 +53,39 @@ const readOnly = { enabled: true, allowTitles: false };
 const disabled = { enabled: false, allowTitles: false };
 
 describe('MCP permission lifecycle', () => {
+    it('preselects all three choices but does not grant anything after cancellation', async () => {
+        expect(MCP_SETUP_DEFAULTS).toEqual({
+            enabled: true,
+            allowTitles: true,
+            allowSummary: true,
+        });
+        expect(() => parseMcpAccess({ ...MCP_SETUP_DEFAULTS, allowSummary: 'yes' })).toThrow();
+        const { controller, confirm, file } = setup(vi.fn(async () => false));
+        await controller.initialize();
+        expect((await controller.setAccess(MCP_SETUP_DEFAULTS)).access).toEqual(disabled);
+        expect(confirm).toHaveBeenCalledWith(MCP_SETUP_DEFAULTS);
+        expect(existsSync(file)).toBe(false);
+    });
+
+    it('requires consent when adding daily summaries to a legacy title grant and persists revocation', async () => {
+        const { controller, confirm, file } = setup();
+        await controller.initialize();
+        const legacy = { enabled: true, allowTitles: true };
+        await controller.setAccess(legacy);
+        await controller.initialize();
+        expect(controller.state().access).toEqual(legacy);
+        await expect(callBridge(file, 'get_meeting_summary', {})).rejects.toThrow();
+        await controller.setAccess(MCP_SETUP_DEFAULTS);
+        expect(confirm).toHaveBeenCalledTimes(2);
+        await controller.initialize();
+        await expect(callBridge(file, 'get_meeting_summary', {})).resolves.toMatchObject({
+            count: 0,
+        });
+        await controller.setAccess({ ...legacy, allowSummary: false });
+        expect(confirm).toHaveBeenCalledTimes(2);
+        await controller.initialize();
+        await expect(callBridge(file, 'get_meeting_summary', {})).rejects.toThrow();
+    });
     it('starts disabled with no endpoint and requires native consent before exposing a key', async () => {
         const { controller, file, confirm } = setup();
         await controller.initialize();
@@ -290,6 +324,16 @@ it('reads only separately granted calendars and searches only titles authorized 
     expect(both.meetings.map((meeting) => meeting.title)).toEqual(['Private title a', undefined]);
     expect(readFileSync(file, 'utf8')).not.toBe(firstEndpoint);
     expect(both.meetings.map((meeting) => meeting.id)).not.toContain(before.meetings[0].id);
+    await controller.setAccess({ ...readOnly, allowSummary: true }, 'b');
+    const summary = () => callBridge(file, 'get_meeting_summary', { date: '2026-10-16' });
+    const scoped = await summary();
+    expect(scoped).toMatchObject({ count: 1, metadata: { titlesIncluded: false } });
+    expect(JSON.stringify(scoped)).not.toContain('Private title');
+    await controller.setAccess(MCP_SETUP_DEFAULTS, 'a');
+    const merged = await summary();
+    expect(merged).toMatchObject({ count: 2 });
+    expect(JSON.stringify(merged)).toContain('Private title a');
+    expect(JSON.stringify(merged)).not.toContain('Private title b');
     await expect(
         callBridge(file, 'search_meetings', { ...args, query: 'title b' }),
     ).resolves.toMatchObject({ meetings: [] });

@@ -5,16 +5,51 @@ import { type AppSettings, type Snapshot } from '../shared/types';
 
 import { AccountManagement } from './AccountManagement';
 import { AccountRecovery } from './AccountRecovery';
-import { api } from './api';
+import { api, isBrowserDemo } from './api';
 import { ExtraSettings } from './ExtraSettings';
 import { ipcMessage, useI18n } from './hooks';
 import { McpPanel } from './McpPanel';
+import { McpSetup } from './McpSetup';
 import { SettingsConnectionTest, SettingsSupportReport } from './SettingsDiagnostics';
 import { ForgetFrequentRow, FreeTimeRow, HotkeySettings } from './ShortcutSettings';
 import { Switch, ToolbarSettings } from './ToolbarSettings';
 import { UpdateCheck } from './UpdateCheck';
 
 export function Settings({ snap }: { snap: Snapshot }) {
+    // The main process selects the new account before addAccount resolves. Keep this
+    // one-shot prompt outside the keyed form so no credentials survive an account switch.
+    const [added, setAdded] = useState<string>();
+    const [granted, setGranted] = useState<string>();
+    return (
+        <Fragment>
+            <AccountSettings
+                key={snap.selectedAccountId}
+                snap={snap}
+                onAdded={setAdded}
+                reveal={!!granted && granted === snap.selectedAccountId}
+            />
+            {added && added === snap.selectedAccountId && !snap.demo && !isBrowserDemo && (
+                <McpSetup
+                    snap={snap}
+                    onDone={(enabled) => {
+                        setAdded(undefined);
+                        if (enabled) setGranted(added);
+                    }}
+                />
+            )}
+        </Fragment>
+    );
+}
+
+function AccountSettings({
+    snap,
+    onAdded,
+    reveal,
+}: {
+    snap: Snapshot;
+    onAdded: (id: string) => void;
+    reveal: boolean;
+}) {
     const { t, lang } = useI18n(snap);
     const [s, setS] = useState<AppSettings>(snap.settings);
     const [password, setPassword] = useState('');
@@ -91,7 +126,7 @@ export function Settings({ snap }: { snap: Snapshot }) {
         <div className='settings'>
             <h1>{t.settingsTitle}</h1>
 
-            {snap.accounts && <AccountManagement snap={snap} />}
+            {snap.accounts && <AccountManagement snap={snap} onAdded={onAdded} />}
             {!snap.accounts && (
                 <Fragment>
                     <h2>{t.server}</h2>
@@ -607,7 +642,8 @@ export function Settings({ snap }: { snap: Snapshot }) {
 
             {(!snap.accounts || snap.selectedAccountId) && (
                 <McpPanel
-                    key={snap.selectedAccountId ?? snap.participantGroups.account}
+                    key={`${snap.selectedAccountId ?? snap.participantGroups.account}-${reveal}`}
+                    reveal={reveal}
                     snap={snap}
                 />
             )}

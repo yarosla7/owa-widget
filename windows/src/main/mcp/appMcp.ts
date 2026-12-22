@@ -8,6 +8,7 @@ import { type CalendarService } from '../calendarService';
 
 import { mcpConsent } from './consent';
 import { McpController } from './controller';
+import { provisionAdapter } from './provisionAdapter';
 
 export async function createAppMcp(
     service: CalendarService,
@@ -20,12 +21,13 @@ export async function createAppMcp(
     const resources = app.isPackaged
         ? process.resourcesPath
         : nodePath.join(app.getAppPath(), 'dist');
+    const adapter = nodePath.join(resources, 'mcp', 'owa-widget-mcp.exe');
+    // Keep the well-known client path compatible without replacing a separately managed adapter.
+    if (standalone && !service.demo) await provisionAdapter(adapter, directory).catch(() => {});
     const controller = new McpController({
         directory,
         standalone,
-        cliPath: standalone
-            ? nodePath.join(directory, 'adapter', 'owa-widget-mcp.exe')
-            : nodePath.join(resources, 'mcp', 'index.cjs'),
+        cliPath: standalone ? adapter : nodePath.join(resources, 'mcp', 'index.cjs'),
         view: () => ({
             account: accounts
                 ? 'saved-accounts'

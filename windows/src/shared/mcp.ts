@@ -1,6 +1,22 @@
 export interface McpAccess {
     enabled: boolean;
     allowTitles: boolean;
+    /** Missing on legacy grants. Never infer permission on upgrade. */
+    allowSummary?: boolean;
+}
+export const MCP_SETUP_DEFAULTS: Readonly<McpAccess> = {
+    enabled: true,
+    allowTitles: true,
+    allowSummary: true,
+};
+
+export function widensAccess(previous: McpAccess, next: McpAccess): boolean {
+    return (
+        next.enabled &&
+        (!previous.enabled ||
+            (next.allowTitles && !previous.allowTitles) ||
+            (next.allowSummary === true && !previous.allowSummary))
+    );
 }
 export interface McpUiState {
     access: McpAccess;
@@ -22,6 +38,7 @@ export const MCP_TOOL_NAMES = [
     'list_meetings',
     'get_meeting',
     'search_meetings',
+    'get_meeting_summary',
 ] as const;
 export type McpToolName = (typeof MCP_TOOL_NAMES)[number];
 
@@ -32,8 +49,15 @@ export function parseMcpAccess(raw: unknown): McpAccess {
     if (
         typeof r.enabled !== 'boolean' ||
         typeof r.allowTitles !== 'boolean' ||
-        Object.keys(r).some((k) => k !== 'enabled' && k !== 'allowTitles')
+        (Object.hasOwn(r, 'allowSummary') && typeof r.allowSummary !== 'boolean') ||
+        Object.keys(r).some((k) => k !== 'enabled' && k !== 'allowTitles' && k !== 'allowSummary')
     )
         throw new Error('Недопустимые разрешения MCP');
-    return { enabled: r.enabled, allowTitles: r.allowTitles };
+    return {
+        enabled: r.enabled,
+        allowTitles: r.allowTitles,
+        ...(Object.hasOwn(r, 'allowSummary') && r.allowSummary === true
+            ? { allowSummary: true }
+            : {}),
+    };
 }

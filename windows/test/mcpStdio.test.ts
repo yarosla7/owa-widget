@@ -43,7 +43,7 @@ async function connect(bridge: BridgeCall) {
     return { exchange, close: () => handle.close() };
 }
 
-it('advertises only four read-only tools with strict input schemas over real SDK stdio', async () => {
+it('advertises only read-only tools with strict input schemas over real SDK stdio', async () => {
     const bridge = vi.fn<BridgeCall>().mockResolvedValue({ metadata: { demo: true } });
     const session = await connect(bridge);
     try {

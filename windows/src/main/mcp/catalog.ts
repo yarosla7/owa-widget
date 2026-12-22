@@ -36,11 +36,15 @@ export class McpCatalog {
             this.clearIds();
             throw new Error('MCP access is disabled');
         }
-        const titles = access.allowTitles === true && !view.privacyMode;
+        if (tool === 'get_meeting_summary' && access.allowSummary !== true)
+            throw new Error('Meeting summary is disabled');
+        const titles =
+            access.allowTitles === true && !view.privacyMode && view.titleAccounts?.size !== 0;
         const canReadTitle = (event: CatalogEntry['event']) =>
             titles &&
             (!view.titleAccounts || (!!event.accountId && view.titleAccounts.has(event.accountId)));
-        this.reconcileIds(view);
+        // A summary may cover fewer accounts. It must not invalidate previously listed IDs.
+        if (tool !== 'get_meeting_summary') this.reconcileIds(view);
         const request = catalogRequest(tool, args, titles);
         const metadata = catalogMetadata(view, titles);
         switch (request.tool) {
@@ -116,12 +120,18 @@ export class McpCatalog {
             matches.push(entry);
         }
         matches.sort((a, b) => a.start - b.start || a.end - b.end);
+        const summary = request.tool === 'get_meeting_summary';
         return {
+            ...(summary ? { count: matches.length } : {}),
             requestedPeriod: { start: request.period.start, end: request.period.end },
             meetings: matches
                 .slice(0, request.limit)
                 .map((entry) =>
-                    projectMeeting(entry, this.opaqueId(entry.event.id), canReadTitle(entry.event)),
+                    projectMeeting(
+                        entry,
+                        summary ? undefined : this.opaqueId(entry.event.id),
+                        canReadTitle(entry.event),
+                    ),
                 ),
             hasMore: matches.length > request.limit,
         };

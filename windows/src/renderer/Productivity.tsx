@@ -209,7 +209,9 @@ export function FocusTime({
     day,
     now,
     onError,
+    compact = false,
 }: {
+    compact?: boolean;
     snap: Snapshot;
     day: Date;
     now: Date;
@@ -217,31 +219,63 @@ export function FocusTime({
 }) {
     const { t, lang } = useI18n(snap);
     const ru = lang === 'ru';
-    const [minutes, setMinutes] = useState(90);
+    const [minutes, setMinutes] = useState(compact ? 60 : 90);
     if (
         day < startOfDay(now) ||
         !canSuggestFocus(day, now, snap.sync, snap.demo, snap.settings.syncIntervalMinutes)
     )
-        return null;
+        return compact ? (
+            <div className='productivity-card'>
+                <strong>Focus Time</strong>
+                <span className='hint'>
+                    {day < startOfDay(now)
+                        ? ru
+                            ? 'Выберите сегодня или будущий день.'
+                            : 'Select today or a future date.'
+                        : ru
+                          ? 'Обновите календарь для поиска свободного времени.'
+                          : 'Refresh the calendar to find a free slot.'}
+                </span>
+            </div>
+        ) : null;
     const slot = focusSlot(snap.events, day, workdayOf(snap), now, minutes);
     return (
         <section className='productivity-card focus-card'>
             <div className='row'>
                 <Icon name='clock' size={15} />
                 <strong className='grow'>Focus Time</strong>
-                <select
-                    className='field'
-                    aria-label={ru ? 'Длительность Focus Time' : 'Focus Time duration'}
-                    value={minutes}
-                    onChange={(e) => setMinutes(Number(e.target.value))}
-                >
-                    {[30, 60, 90, 120].map((n) => (
-                        <option key={n} value={n}>
-                            {duration(n, t)}
-                        </option>
-                    ))}
-                </select>
+                {!compact && (
+                    <select
+                        className='field'
+                        aria-label={ru ? 'Длительность Focus Time' : 'Focus Time duration'}
+                        value={minutes}
+                        onChange={(e) => setMinutes(Number(e.target.value))}
+                    >
+                        {[30, 60, 90, 120].map((n) => (
+                            <option key={n} value={n}>
+                                {duration(n, t)}
+                            </option>
+                        ))}
+                    </select>
+                )}
             </div>
+            {compact && (
+                <div className='row'>
+                    {[30, 60, 90].map((n) => (
+                        <button
+                            type='button'
+                            key={n}
+                            className={
+                                minutes === n ? 'btn compact primary grow' : 'btn compact grow'
+                            }
+                            aria-pressed={minutes === n}
+                            onClick={() => setMinutes(n)}
+                        >
+                            {duration(n, t)}
+                        </button>
+                    ))}
+                </div>
+            )}
             {slot ? (
                 <div className='row'>
                     <span className='grow tnum'>{range(iso(slot.start), iso(slot.end), lang)}</span>

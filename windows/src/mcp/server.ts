@@ -15,6 +15,12 @@ const period = {
 };
 const schemas = {
     get_status: z.strictObject({}),
+    get_meeting_summary: z.strictObject({
+        date: z.iso
+            .date()
+            .optional()
+            .describe('Local calendar date YYYY-MM-DD. Defaults to today in the widget time zone.'),
+    }),
     list_meetings: z.strictObject(period),
     get_meeting: z.strictObject({ id: z.string().min(1).max(80) }),
     search_meetings: z.strictObject({
@@ -24,6 +30,8 @@ const schemas = {
 };
 const descriptions: Record<McpToolName, string> = {
     get_status: 'Read bridge status, sync freshness and loaded-calendar coverage.',
+    get_meeting_summary:
+        'Daily count and first 100 loaded meetings, times, status and permitted titles. Only accounts with summary enabled. Check hasMore and metadata.lastSync. Coverage may be incomplete.',
     list_meetings:
         'List only currently loaded meetings overlapping a period of at most 31 days. An empty result does not prove availability.',
     get_meeting: 'Read a loaded meeting by its temporary opaque id returned by list or search.',

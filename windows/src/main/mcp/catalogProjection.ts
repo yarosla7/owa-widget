@@ -71,10 +71,14 @@ export function catalogTitle(event: CalendarEvent): string {
 }
 
 /** Every response is rebuilt rather than spreading a CalendarEvent or its future fields. */
-export function projectMeeting(entry: CatalogEntry, id: string, titles: boolean): McpPayload {
+export function projectMeeting(
+    entry: CatalogEntry,
+    id: string | undefined,
+    titles: boolean,
+): McpPayload {
     const { event } = entry;
     return {
-        id,
+        ...(id ? { id } : {}),
         start: new Date(entry.start).toISOString(),
         end: new Date(entry.end).toISOString(),
         allDay: event.isAllDay === true,

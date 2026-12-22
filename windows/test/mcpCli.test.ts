@@ -130,6 +130,7 @@ it.each(['node', 'standalone'] as const)(
                 'list_meetings',
                 'get_meeting',
                 'search_meetings',
+                'get_meeting_summary',
             ]);
             const beforeInvalid = viewRead.mock.calls.length;
             for (const request of [
@@ -150,9 +151,17 @@ it.each(['node', 'standalone'] as const)(
             expect(redacted).not.toMatch(
                 /Planning fixture|secret-exchange-id|hidden@example|private body|internal-mailbox/,
             );
-            await controller.setAccess({ enabled: true, allowTitles: true });
+            const summary = () =>
+                exchange('tools/call', {
+                    name: 'get_meeting_summary',
+                    arguments: { date: '2026-10-16' },
+                });
+            expect(await summary()).toMatchObject({ result: { isError: true } });
+            await controller.setAccess({ enabled: true, allowTitles: true, allowSummary: true });
+            expect(JSON.stringify(await summary())).toContain('Planning fixture');
             expect(JSON.stringify(await list())).toContain('Planning fixture');
             view.privacyMode = true;
+            expect(JSON.stringify(await summary())).not.toContain('Planning fixture');
             expect(JSON.stringify(await list())).not.toContain('Planning fixture');
             await controller.setAccess({ enabled: false, allowTitles: false });
             expect(await list()).toMatchObject({ result: { isError: true } });

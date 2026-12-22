@@ -45,4 +45,4 @@ jobs:
           if ($LASTEXITCODE) { throw 'Packaging failed' }
           node scripts/check-fuses.mjs 'release/win-unpacked/OWA Widget.exe' 'release/win-arm64-unpacked/OWA Widget.exe'
           if ($LASTEXITCODE) { throw 'Electron fuse check failed' }
-          node scripts/check-mcp-sea.mjs dist/mcp-standalone/x64/owa-widget-mcp.exe dist/mcp-standalone/arm64/owa-widget-mcp.exe
+          node scripts/check-mcp-sea.mjs release/win-unpacked/resources/mcp/owa-widget-mcp.exe release/win-arm64-unpacked/resources/mcp/owa-widget-mcp.exe

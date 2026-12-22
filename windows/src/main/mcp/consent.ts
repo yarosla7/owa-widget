@@ -12,7 +12,16 @@ export function mcpConsent(
               'Время и статус встреч. Названия остаются скрытыми.',
               'Время, статус и названия встреч.',
           ];
-    const scope = scopes[access.allowTitles ? 1 : 0];
+    const scope = [
+        scopes[access.allowTitles ? 1 : 0],
+        access.allowSummary
+            ? english
+                ? 'Daily meeting summary included.'
+                : 'Включена сводка встреч за день.'
+            : english
+              ? 'Daily summary disabled.'
+              : 'Сводка за день отключена.',
+    ].join(' ');
     return {
         type: 'warning',
         title: 'OWA Widget — MCP',

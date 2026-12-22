@@ -103,12 +103,14 @@ function saveStatsButton(showStatsButton: boolean) {
     saveSettings(sanitizeUpdate({ settings: { ...current, showStatsButton } }, current).settings);
 }
 
-it('hides the statistics button for new and pre-existing profiles', () => {
+it('shows statistics, focus and settings in the toolbar unless explicitly hidden', () => {
     const newProfile = loadSettings();
-    expect(newProfile.showStatsButton).toBe(false);
-    expect(renderWidget({ ...newProfile, language: 'en' }).popup).not.toContain(
-        'aria-label="Meeting statistics"',
-    );
+    expect(newProfile.showStatsButton).toBe(true);
+    const toolbar = renderWidget({ ...newProfile, language: 'en' }).popup.split(
+        'id="popup-actions"',
+    )[0];
+    for (const label of ['Meeting statistics', 'Focus Time', 'Settings'])
+        expect(toolbar).toContain(`aria-label="${label}"`);
 
     const legacyFile = nodePath.join(profile.directory, 'settings.json');
     writeFileSync(legacyFile, JSON.stringify({ theme: 'dark', language: 'en' }));
@@ -119,9 +121,9 @@ it('hides the statistics button for new and pre-existing profiles', () => {
         showCreateMeetingButton: true,
         showFindTimeButton: true,
         showRefreshButton: true,
-        showStatsButton: false,
+        showStatsButton: true,
     });
-    expect(renderWidget(legacy).popup).not.toContain('aria-label="Meeting statistics"');
+    expect(renderWidget(legacy).popup).toContain('aria-label="Meeting statistics"');
 });
 
 it('persists the enabled and disabled states and renders the corresponding toolbar', () => {

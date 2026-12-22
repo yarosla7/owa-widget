@@ -21,6 +21,8 @@ describe('manual release check', () => {
         ['v1.10.0', '1.9.0', 'available'],
         ['v1.10.1', '1.10.0', 'available'],
         ['v1.10.1', '1.10.1', 'current'],
+        ['v1.10.2', '1.10.1', 'available'],
+        ['v1.10.2', '1.10.2', 'current'],
         ['v2.0.0', '1.99.99', 'available'],
         ['v1.2.0', '1.2.0', 'current'],
         ['v1.1.0', '1.2.0', 'current'],

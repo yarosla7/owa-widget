@@ -7,7 +7,13 @@ import { AccountPicker } from './AccountControls';
 import { api } from './api';
 import { ipcMessage, useI18n } from './hooks';
 
-export function AccountManagement({ snap }: { snap: Snapshot }) {
+export function AccountManagement({
+    snap,
+    onAdded,
+}: {
+    snap: Snapshot;
+    onAdded: (id: string) => void;
+}) {
     const { lang } = useI18n(snap);
     const en = lang === 'en';
     const [adding, setAdding] = useState(!snap.accounts?.length);
@@ -85,7 +91,8 @@ export function AccountManagement({ snap }: { snap: Snapshot }) {
                         onCancel={() => setAdding(false)}
                         onAdd={(draft) =>
                             run(async () => {
-                                await api.addAccount(draft);
+                                const id = await api.addAccount(draft);
+                                onAdded(id);
                                 setAdding(false);
                             })
                         }

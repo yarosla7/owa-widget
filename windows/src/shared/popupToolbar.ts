@@ -11,5 +11,5 @@ export const DEFAULT_POPUP_TOOLBAR: PopupToolbarSettings = {
     showCreateMeetingButton: true,
     showFindTimeButton: true,
     showRefreshButton: true,
-    showStatsButton: false,
+    showStatsButton: true,
 };

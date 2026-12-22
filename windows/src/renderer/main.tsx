@@ -7,6 +7,7 @@ import { preloadError } from './api';
 import { useSnapshot, useTheme } from './hooks';
 
 import './styles.css';
+import './popup.css';
 
 const MiniWidget = lazy(() => import('./MiniWidget').then((m) => ({ default: m.MiniWidget })));
 const Popup = lazy(() => import('./Popup').then((m) => ({ default: m.Popup })));
@@ -101,11 +102,9 @@ function ConnectedApp() {
             <MountedRoute key={route}>
                 <Route
                     key={
-                        route === 'settings'
-                            ? snap.selectedAccountId
-                            : route === 'availability' && !snap.accounts
-                              ? snap.participantGroups.account
-                              : undefined
+                        route === 'availability' && !snap.accounts
+                            ? snap.participantGroups.account
+                            : undefined
                     }
                     snap={snap}
                 />

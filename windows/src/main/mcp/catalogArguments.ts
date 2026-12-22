@@ -1,3 +1,5 @@
+import { dateOfCalendarDay } from '../../shared/calendar';
+import { addDays, startOfDay } from '../../shared/events';
 import { MCP_TOOL_NAMES } from '../../shared/mcp';
 import { parseIsoInstant } from '../../shared/validate';
 
@@ -15,7 +17,7 @@ export type CatalogRequest =
     | { tool: 'get_status' }
     | { tool: 'get_meeting'; id: string }
     | {
-          tool: 'list_meetings' | 'search_meetings';
+          tool: 'list_meetings' | 'search_meetings' | 'get_meeting_summary';
           period: CatalogPeriod;
           limit: number;
           query: string;
@@ -70,7 +72,7 @@ function searchQuery(value: unknown): string {
     return value.trim().toLowerCase();
 }
 
-/** Arguments cannot request extra fields or broaden the four read-only operations. */
+/** Arguments cannot request extra fields or broaden the read-only operations. */
 export function catalogRequest(tool: string, raw: unknown, titles: boolean): CatalogRequest {
     const operation = MCP_TOOL_NAMES.find((name) => name === tool);
     if (!operation) throw new Error('Invalid MCP operation');
@@ -84,6 +86,19 @@ export function catalogRequest(tool: string, raw: unknown, titles: boolean): Cat
     if (operation === 'get_meeting') {
         checkKeys(args, ['id']);
         return { tool: operation, id: meetingId(args.id) };
+    }
+    if (operation === 'get_meeting_summary') {
+        checkKeys(args, ['date']);
+        if (Object.hasOwn(args, 'date') && typeof args.date !== 'string')
+            throw new Error('Invalid calendar date');
+        const day =
+            typeof args.date === 'string' ? dateOfCalendarDay(args.date) : startOfDay(new Date());
+        return {
+            tool: operation,
+            period: period({ start: day.toISOString(), end: addDays(day, 1).toISOString() }),
+            limit: 100,
+            query: '',
+        };
     }
     checkKeys(
         args,

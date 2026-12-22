@@ -2,7 +2,7 @@ import { statSync } from 'node:fs';
 import nodePath from 'node:path';
 
 import { writePrivateJson } from '../../mcp/privateFiles';
-import { type McpAccess, type McpUiState, parseMcpAccess } from '../../shared/mcp';
+import { type McpAccess, type McpUiState, parseMcpAccess, widensAccess } from '../../shared/mcp';
 import { type SyncState } from '../../shared/types';
 import { RequestGate } from '../limits';
 
@@ -140,10 +140,7 @@ export class McpController {
         const binding = this.currentBinding();
         const { epoch } = this;
         const { revision } = this.options.view();
-        const widening =
-            next.enabled &&
-            (!this.access.enabled || (next.allowTitles && !this.access.allowTitles));
-        if (widening) {
+        if (widensAccess(this.access, next)) {
             const release = this.consentGate.enter();
             try {
                 const approved = await this.options.confirm(next);
@@ -179,11 +176,15 @@ export class McpController {
         if (!source) throw new Error('Аккаунт не найден');
         const key = sourceBinding(source);
         const previous = this.scopes.get(key) ?? NO_MCP_ACCESS;
-        if (previous.enabled === next.enabled && previous.allowTitles === next.allowTitles) {
+        if (
+            previous.enabled === next.enabled &&
+            previous.allowTitles === next.allowTitles &&
+            previous.allowSummary === next.allowSummary
+        ) {
             if (!next.enabled) this.scopedConsentEpoch += 1;
             return this.state(id);
         }
-        if (next.enabled && (!previous.enabled || (next.allowTitles && !previous.allowTitles))) {
+        if (widensAccess(previous, next)) {
             const release = this.consentGate.enter();
             const { epoch, scopedConsentEpoch } = this;
             try {
@@ -217,6 +218,7 @@ export class McpController {
         this.access = {
             enabled: this.scopes.size > 0,
             allowTitles: [...this.scopes.values()].some((access) => access.allowTitles),
+            allowSummary: [...this.scopes.values()].some((access) => access.allowSummary),
         };
     }
 
@@ -235,12 +237,13 @@ export class McpController {
         }
     }
 
-    private calendarView(): McpCalendarView {
+    private calendarView(summary: boolean): McpCalendarView {
         const view = this.options.view();
         if (!this.options.sources) return view;
-        const allowed = this.options
-            .sources()
-            .filter((source) => this.scopes.has(sourceBinding(source)));
+        const allowed = this.options.sources().filter((source) => {
+            const grant = this.scopes.get(sourceBinding(source));
+            return grant?.enabled && (!summary || grant.allowSummary);
+        });
         const ids = new Set(allowed.map((entry) => entry.id));
         const titleAccounts = new Set(
             allowed
@@ -296,7 +299,12 @@ export class McpController {
         const bridge = await startReadBridge((tool, args) => {
             if (epoch !== this.epoch || !this.access.enabled || binding !== this.currentBinding())
                 throw new Error('MCP access revoked');
-            return this.catalog.read(tool, args, this.calendarView(), this.access);
+            return this.catalog.read(
+                tool,
+                args,
+                this.calendarView(tool === 'get_meeting_summary'),
+                this.access,
+            );
         });
         if (epoch !== this.epoch || binding !== this.currentBinding()) {
             bridge.close();

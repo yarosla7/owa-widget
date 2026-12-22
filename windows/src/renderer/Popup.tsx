@@ -29,14 +29,14 @@ import { CacheWriteWarning } from './CacheWriteWarning';
 import { CommandPalette } from './CommandPalette';
 import { Detail } from './Detail';
 import { DayFree, useFreeTime } from './FreeTime';
-import { eventColor, ipcMessage, joinHost, useI18n, useNow } from './hooks';
+import { eventColor, ipcMessage, useI18n, useNow } from './hooks';
 import { Icon } from './icons';
 import { Favorites } from './MeetingExtras';
 import { meetingMenuProps } from './meetingMenu';
 import { SearchBox, SearchResults } from './MeetingSearch';
 import { DailyBriefing, FocusTime } from './Productivity';
+import { PopupAgenda } from './PopupAgenda';
 import { Stats } from './Stats';
-import { Timeline } from './Timeline';
 import { UpdateNoticeBanner } from './UpdateCheck';
 
 function ToolbarButton({
@@ -44,22 +44,25 @@ function ToolbarButton({
     visible = true,
     icon,
     onClick,
+    menu = false,
 }: {
     label: string;
     visible?: boolean;
     icon: string;
     onClick: () => void;
+    menu?: boolean;
 }) {
     if (!visible) return null;
     return (
         <button
             type='button'
-            className='icon-btn'
+            className={menu ? 'popup-action' : 'icon-btn'}
             title={label}
             aria-label={label}
             onClick={onClick}
         >
             <Icon name={icon} size={16} />
+            {menu && <span>{label}</span>}
         </button>
     );
 }
@@ -79,6 +82,13 @@ export function Popup({ snap }: { snap: Snapshot }) {
     const [query, setQuery] = useState('');
     const [activeHit, setActiveHit] = useState(0);
     const searchInput = useRef<HTMLInputElement>(null);
+    const actions = useRef<HTMLDivElement>(null);
+    const overview = useRef<HTMLDivElement>(null);
+    const focus = useRef<HTMLDivElement>(null);
+    const runAction = (action: () => void) => {
+        actions.current?.hidePopover();
+        action();
+    };
 
     // A new day starts: follow it if the user was looking at "today".
     const [lastToday, setLastToday] = useState(today.getTime());
@@ -97,6 +107,9 @@ export function Popup({ snap }: { snap: Snapshot }) {
     useEffect(
         () =>
             api.onPopupShown(() => {
+                actions.current?.hidePopover();
+                overview.current?.hidePopover();
+                focus.current?.hidePopover();
                 setDay(startOfDay(new Date()));
                 setStatsOpen(false);
                 setInvitesOpen(false);
@@ -257,9 +270,26 @@ export function Popup({ snap }: { snap: Snapshot }) {
                         <h1>{t.appName}</h1>
                         {snap.demo && <span className='demo-chip'>{t.demo}</span>}
                         <ToolbarButton
-                            label={t.hotkeyPalette}
-                            icon='command'
-                            onClick={() => setPalette(true)}
+                            label={t.statsTitle}
+                            icon='chart'
+                            visible={snap.settings.showStatsButton}
+                            onClick={() => setStatsOpen(true)}
+                        />
+                        <button
+                            type='button'
+                            className='icon-btn'
+                            title='Focus Time'
+                            aria-label='Focus Time'
+                            popoverTarget='popup-focus'
+                        >
+                            <Icon name='focus' size={17} />
+                        </button>
+                        <ToolbarButton
+                            label={t.settings}
+                            icon='gear'
+                            onClick={() => {
+                                void api.openSettings();
+                            }}
                         />
                         <ToolbarButton
                             label={t.search}
@@ -277,52 +307,117 @@ export function Popup({ snap }: { snap: Snapshot }) {
                         void api.openCreateMeeting();
                     }}
                 />
+                <button
+                    type='button'
+                    className='icon-btn'
+                    title={lang === 'ru' ? 'Ещё' : 'More'}
+                    aria-label={lang === 'ru' ? 'Ещё' : 'More'}
+                    popoverTarget='popup-actions'
+                >
+                    <Icon name='more' size={18} />
+                </button>
+            </div>
+
+            <div id='popup-actions' className='popup-actions' popover='auto' ref={actions}>
                 <ToolbarButton
-                    label={t.refresh}
-                    visible={snap.settings.showRefreshButton}
-                    icon='refresh'
-                    onClick={() => {
-                        void api.syncNow();
-                    }}
+                    menu
+                    label={lang === 'ru' ? 'Обзор дня' : 'Day overview'}
+                    icon='clock'
+                    onClick={() => runAction(() => overview.current?.showPopover())}
                 />
                 <ToolbarButton
+                    menu
                     label={t.findTime}
-                    visible={snap.settings.showFindTimeButton}
                     icon='findTime'
-                    onClick={() => {
-                        void api.openAvailability();
-                    }}
+                    visible={snap.settings.showFindTimeButton}
+                    onClick={() =>
+                        runAction(() => {
+                            void api.openAvailability();
+                        })
+                    }
                 />
                 <ToolbarButton
-                    label={t.statsTitle}
-                    visible={snap.settings.showStatsButton}
-                    icon='chart'
-                    onClick={() => {
-                        setStatsOpen(true);
+                    menu
+                    label={t.refresh}
+                    icon='refresh'
+                    visible={snap.settings.showRefreshButton}
+                    onClick={() =>
+                        runAction(() => {
+                            void api.syncNow();
+                        })
+                    }
+                />
+                <ToolbarButton
+                    menu
+                    label={t.hotkeyPalette}
+                    icon='command'
+                    onClick={() => runAction(() => setPalette(true))}
+                />
+                <div className='popup-menu-divider' />
+                <ToolbarButton
+                    menu
+                    label={t.close}
+                    icon='x'
+                    onClick={() =>
+                        runAction(() => {
+                            void api.closeWindow();
+                        })
+                    }
+                />
+            </div>
+
+            <div
+                className='popup-overview'
+                popover='auto'
+                ref={overview}
+                aria-label={lang === 'ru' ? 'Обзор дня' : 'Day overview'}
+            >
+                <div className='popup-overview-head'>
+                    <h2>{lang === 'ru' ? 'Обзор дня' : 'Day overview'}</h2>
+                    <button
+                        type='button'
+                        className='icon-btn'
+                        aria-label={t.close}
+                        onClick={() => overview.current?.hidePopover()}
+                    >
+                        <Icon name='x' />
+                    </button>
+                </div>
+                <Favorites
+                    events={shownEvents}
+                    now={now}
+                    lang={lang}
+                    onOpen={(event) => {
+                        overview.current?.hidePopover();
+                        showEvent(event);
                     }}
                 />
-                <button
-                    type='button'
-                    className='icon-btn'
-                    title={t.settings}
-                    aria-label={t.settings}
-                    onClick={() => {
-                        void api.openSettings();
+                {isToday && <DailyBriefing snap={snap} now={now} />}
+                <DayFree
+                    {...freeTime}
+                    isToday={isToday}
+                    workdayOver={now.getHours() >= workday.endHour}
+                    t={t}
+                    lang={lang}
+                />
+            </div>
+            <div
+                id='popup-focus'
+                className='popup-overview'
+                popover='auto'
+                ref={focus}
+                aria-label='Focus Time'
+            >
+                <FocusTime
+                    snap={snap}
+                    day={day}
+                    now={now}
+                    compact
+                    onError={(message) => {
+                        focus.current?.hidePopover();
+                        toast(message);
                     }}
-                >
-                    <Icon name='gear' size={16} />
-                </button>
-                <button
-                    type='button'
-                    className='icon-btn'
-                    title={t.close}
-                    aria-label={t.close}
-                    onClick={() => {
-                        void api.closeWindow();
-                    }}
-                >
-                    <Icon name='x' size={16} />
-                </button>
+                />
             </div>
 
             {!searching && (
@@ -377,6 +472,16 @@ export function Popup({ snap }: { snap: Snapshot }) {
                     </React.Fragment>
                 ) : (
                     <React.Fragment>
+                        {bannerEvent && isToday && (
+                            <Banner
+                                event={bannerEvent}
+                                now={now}
+                                t={t}
+                                lang={lang}
+                                onJoin={join}
+                                onOpen={setOpen}
+                            />
+                        )}
                         {invites.length > 0 && (
                             <div className='invites'>
                                 <button
@@ -418,44 +523,29 @@ export function Popup({ snap }: { snap: Snapshot }) {
                             </div>
                         )}
 
-                        <Favorites events={shownEvents} now={now} lang={lang} onOpen={showEvent} />
-                        {isToday && <DailyBriefing snap={snap} now={now} />}
-                        {bannerEvent && isToday && (
-                            <Banner
-                                event={bannerEvent}
-                                now={now}
-                                t={t}
-                                lang={lang}
-                                onJoin={join}
-                                onOpen={setOpen}
-                            />
-                        )}
-
                         <AllDayMeetings
                             key={day.toDateString()}
                             events={allDay}
                             t={t}
                             onOpen={setOpen}
                         />
-                        <DayFree
-                            {...freeTime}
-                            isToday={isToday}
-                            workdayOver={now.getHours() >= workday.endHour}
-                            t={t}
-                            lang={lang}
-                        />
-                        <FocusTime snap={snap} day={day} now={now} onError={toast} />
-                        <Timeline
+                        <PopupAgenda
+                            key={`agenda-${day.toDateString()}`}
+                            currentId={isToday && live.length ? bannerEvent?.id : undefined}
+                            gaps={freeTime.free}
                             events={dayEvents}
                             day={day}
                             now={now}
-                            workday={workday}
                             t={t}
                             lang={lang}
                             onOpen={setOpen}
                             onJoin={join}
                             noteIds={snap.noteIds}
-                            free={freeTime.free}
+                            onExpand={() => {
+                                void api
+                                    .openCalendar({ day: calendarDateValue(day) })
+                                    .catch((e) => setToastMsg(ipcMessage(e)));
+                            }}
                         />
                     </React.Fragment>
                 )}
@@ -540,19 +630,6 @@ export function Popup({ snap }: { snap: Snapshot }) {
                             )}
                         </React.Fragment>
                     )}
-                    <button
-                        type='button'
-                        className='icon-btn small'
-                        title={t.calendarExpand}
-                        aria-label={t.calendarExpand}
-                        onClick={() => {
-                            void api
-                                .openCalendar({ day: calendarDateValue(day) })
-                                .catch((e) => setToastMsg(ipcMessage(e)));
-                        }}
-                    >
-                        <Icon name='expand' size={14} />
-                    </button>
                     {(sync.phase === 'ok' || sync.phase === 'idle') && (
                         <React.Fragment>
                             <span className='grow'>
@@ -627,15 +704,6 @@ function Banner({
     const link = joinUrlForActions(event);
     const untilStart = minutesBetween(now, start);
     const left = minutesBetween(now, end);
-    const progress = running
-        ? Math.min(
-              100,
-              Math.max(
-                  0,
-                  ((now.getTime() - start.getTime()) / (end.getTime() - start.getTime())) * 100,
-              ),
-          )
-        : 0;
     // The Join button appears half an hour ahead and stays while the meeting runs.
     const showJoin = !!link && (running || untilStart <= 30);
 
@@ -651,46 +719,49 @@ function Banner({
                 ) : (
                     <Icon name='clock' size={13} />
                 )}
+                <span className='banner-kind'>
+                    {running
+                        ? lang === 'ru'
+                            ? 'Идёт сейчас'
+                            : 'Now'
+                        : lang === 'ru'
+                          ? 'Ближайшая встреча'
+                          : 'Next meeting'}
+                </span>
                 <span>
                     {running
-                        ? t.goingOn(duration(left, t))
+                        ? lang === 'ru'
+                            ? `Осталось ${duration(left, t)}`
+                            : `${duration(left, t)} left`
                         : untilStart === 0
                           ? t.startsNow
                           : t.inMinutes(duration(untilStart, t))}
                 </span>
             </div>
-            <button
-                type='button'
-                className='name nowrap'
-                style={{ display: 'block', textAlign: 'left', width: '100%' }}
-                onClick={() => onOpen(event)}
-            >
+            <button type='button' className='name' onClick={() => onOpen(event)}>
                 {displayTitle(event)}
             </button>
             <div className='actions'>
-                <span className='sec tnum nowrap grow'>
+                <span className='sec tnum grow'>
                     {range(event.start, event.end, lang)}
-                    {event.organizer ? ` · ${event.organizer}` : ''}
+                    {event.organizer && (
+                        <span className='nowrap' title={event.organizer}>
+                            {event.organizer}
+                        </span>
+                    )}
                 </span>
                 {showJoin && (
                     <button
                         type='button'
                         className='btn primary'
                         title={urlHost(link)}
-                        style={{ background: eventColor(event), color: '#fff' }}
                         onClick={() => onJoin(event)}
                     >
                         <Icon name='video' size={15} />
                         {t.join}
-                        {joinHost(event.platform, link) && ` ${joinHost(event.platform, link)}`}
                     </button>
                 )}
             </div>
-            {running && (
-                <div className='progress'>
-                    <i style={{ width: `${progress}%` }} />
-                </div>
-            )}
         </div>
     );
 }

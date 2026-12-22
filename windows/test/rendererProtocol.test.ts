@@ -123,12 +123,27 @@ describe('the private renderer protocol', () => {
 
 it('cannot follow an asset symlink outside the renderer directory', async () => {
     const outside = await mkdtemp(nodePath.join(tmpdir(), 'owa-protocol-private-'));
+    let renderer = root;
     try {
         await writeFile(nodePath.join(outside, 'secret.js'), 'PRIVATE');
-        await symlink(nodePath.join(outside, 'secret.js'), nodePath.join(root, 'assets/linked.js'));
+        try {
+            await symlink(
+                nodePath.join(outside, 'secret.js'),
+                nodePath.join(root, 'assets/linked.js'),
+            );
+        } catch (error) {
+            // Windows without Developer Mode may deny file symlinks. Exercise the
+            // same external file through a directory junction with the same URL.
+            if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM')
+                throw error;
+            await writeFile(nodePath.join(outside, 'linked.js'), 'PRIVATE');
+            renderer = nodePath.join(root, 'junction-test');
+            await mkdir(renderer);
+            await symlink(outside, nodePath.join(renderer, 'assets'), 'junction');
+        }
         const response = await serveRendererRequest(
             request('owa-widget://app/assets/linked.js'),
-            root,
+            renderer,
         );
         expect(response.status).toBe(404);
         expect(await response.text()).not.toContain('PRIVATE');

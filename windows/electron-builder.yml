@@ -14,7 +14,7 @@ files:
   - "!dist/mcp-standalone/**/*"
   - "!dist/browser-demo/**/*"
   - "!**/*.map"
-# Windows uses the separately downloaded native adapter. Packaged Unix builds use the Node CLI.
+# Windows ships its native adapter outside ASAR. Unix builds use the Node CLI.
 mac:
   extraResources: &nodeMcpResources
     - from: dist/mcp
@@ -36,6 +36,12 @@ electronFuses:
 # Only the languages the app speaks: the other fifty Chromium translation files are dead weight.
 electronLanguages: [ru, en-US, en-GB]
 win:
+  # Both signing pipelines sign and verify the adapter before packaging.
+  signExts: ["!owa-widget-mcp.exe"]
+  extraResources:
+    - from: dist/mcp-standalone/${arch}
+      to: mcp
+      filter: ["owa-widget-mcp.exe", "NODE-LICENSE.txt"]
   # Which installers and which architectures are chosen on the command line (see "dist" in package.json):
   # x64 gets the installer and the portable zip, ARM64 gets an installer of its own. They are kept apart
   # because a list of targets here would be merged into the ARM64 config and build both into one file.

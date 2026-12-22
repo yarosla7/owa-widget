@@ -68,7 +68,11 @@ foreach ($arch in @('x64','arm64')) {
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $arch" }
     Assert-Signed $app
     Assert-Signed $paths[$arch]
-    if (Test-Path "$output/win$suffix-unpacked/resources/mcp") { throw 'Unexpected bundled adapter.' }
+    $bundled = "$output/win$suffix-unpacked/resources/mcp/owa-widget-mcp.exe"
+    Assert-Signed $bundled
+    if ((Get-FileHash -LiteralPath $bundled).Hash -ne (Get-FileHash -LiteralPath $paths[$arch]).Hash) {
+        throw "Unexpected bundled adapter for $arch"
+    }
     $apps += $app
     $archive = "OWA-Widget-MCP-$version-$arch.zip"
     $adapterDir = "dist/mcp-standalone/$arch"

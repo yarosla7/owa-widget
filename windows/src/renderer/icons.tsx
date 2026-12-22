@@ -2,6 +2,14 @@
 import * as React from 'react';
 
 const P: Record<string, React.ReactNode> = {
+    focus: (
+        <g>
+            <circle cx='12' cy='12' r='9' />
+            <circle cx='12' cy='12' r='5' />
+            <circle cx='12' cy='12' r='1' />
+        </g>
+    ),
+    more: <path d='M5 12h.01M12 12h.01M19 12h.01' strokeWidth='3.5' strokeLinecap='round' />,
     command: <path d='m5 6 6 6-6 6M13 18h6' />,
     expand: <path d='M9 3H3v6M15 3h6v6M3 15v6h6M21 15v6h-6' />,
     lock: (
