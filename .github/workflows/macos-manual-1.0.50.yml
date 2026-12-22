@@ -3,13 +3,14 @@ on:
   push:
     branches: [main, release/macos-1.0.50]
     paths:
-      - macos/VERSION
+      - 'macos/**'
       - .github/workflows/macos-manual-1.0.50.yml
 permissions:
   contents: read
 
 jobs:
   package:
+    if: github.ref == 'refs/heads/release/macos-1.0.50' || github.event.before == '930ee26596af06bed0c7262b3075cacc083de2f5'
     runs-on: macos-26-intel
     timeout-minutes: 30
     steps:

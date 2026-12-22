@@ -44,6 +44,9 @@ final class LocalizationServiceTests: XCTestCase {
         XCTAssertEqual(service.minutes(1), "1 минута")
         XCTAssertEqual(service.minutes(2), "2 минуты")
         XCTAssertEqual(service.minutes(5), "5 минут")
+        XCTAssertEqual(service.minutes(11), "11 минут")
+        XCTAssertEqual(service.minutes(21), "21 минута")
+        XCTAssertEqual(service.minutes(32), "32 минуты")
     }
 
     func testSyncStatusShowsJustNowWhenRecentInRussian() {

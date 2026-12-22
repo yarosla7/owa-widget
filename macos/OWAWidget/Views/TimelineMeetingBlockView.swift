@@ -150,7 +150,7 @@ struct TimelineMeetingBlockView: View {
         accentWidth + 5 + (compact ? 4 : 6)
     }
 
-    var contentTopPadding: CGFloat { 3 }
+    var contentTopPadding: CGFloat { event.duration <= 30 * 60 ? 1 : 3 }
 
     private var metaItemsSpacing: CGFloat {
         compact ? 2 : 4
