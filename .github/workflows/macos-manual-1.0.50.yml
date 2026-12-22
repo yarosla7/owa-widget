@@ -23,14 +23,17 @@ jobs:
           test -d "$developer"
           echo "DEVELOPER_DIR=$developer" >> "$GITHUB_ENV"
           DEVELOPER_DIR="$developer" xcodebuild -version
-      - name: Validate release, run XCTest and calendar checks
+      - name: Validate release and run XCTest
         working-directory: macos
         run: |
           set -euo pipefail
           test "$(cat VERSION)" = 1.0.50
-          command -v rg || brew install ripgrep
           make validate-release-notes
           swift test --disable-automatic-resolution -j 4
+      - name: Check calendar and update behavior
+        working-directory: macos
+        run: |
+          set -euo pipefail
           bin="$(swift build --show-bin-path)"
           bash scripts/check-planner.sh "$bin" "$PWD/.build"
           bash scripts/check-updates.sh "$bin"
