@@ -77,6 +77,45 @@ actor TestNotifications: NotificationServicing {
     func reschedule(events: [CalendarEvent], leadMinutes: Int, localization: NotificationLocalization, sound: MeetingReminderSound) {}
 }
 
+// Exercise the real segmented control at the former fixed window width, without a live profile.
+@MainActor
+private func checkSettingsNavigation(_ service: CalendarService, _ localization: LocalizationService,
+                                     check: (Bool, String) -> Void) async throws {
+    let host = NSHostingView(rootView: SettingsView(calendarService: service)
+        .environmentObject(localization)
+        .environmentObject(UpdateCheckService())
+        .environmentObject(AppearanceService())
+        .environment(\.locale, localization.locale))
+    let rect = NSRect(x: 0, y: 0, width: 480, height: 420)
+    let window = NSWindow(contentRect: rect, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    window.contentView = host
+    window.setContentSize(rect.size)
+    defer { window.contentView = nil }
+
+    func navigation(in view: NSView) -> NSSegmentedControl? {
+        if let bar = view as? NSSegmentedControl, bar.segmentCount == 4 { return bar }
+        for child in view.subviews {
+            if let bar = navigation(in: child) { return bar }
+        }
+        return nil
+    }
+    host.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(120))
+    guard let bar = navigation(in: host) else { preconditionFailure("Missing inline settings navigation") }
+    let titles = ["accounts", "preferences", "updates", "about"].map { localization.tr("settings.tab." + $0) }
+    check((0..<4).map { bar.label(forSegment: $0) } == titles, "four named settings sections")
+    let initial = bar.convert(bar.bounds, to: host)
+    check(rect.contains(initial) && initial.width >= bar.intrinsicContentSize.width, "settings titles fit")
+    for index in [1, 2, 3, 0] {
+        bar.selectedSegment = index
+        check(bar.sendAction(bar.action, to: bar.target), "one action selects a settings section")
+        try await Task.sleep(for: .milliseconds(120))
+        host.layoutSubtreeIfNeeded()
+        check(bar.window === window && !bar.isHiddenOrHasHiddenAncestor && bar.selectedSegment == index &&
+              bar.convert(bar.bounds, to: host) == initial, "settings navigation stays visible and stationary")
+    }
+}
+
 @main
 struct PlannerChecks {
     @MainActor static func main() async throws {
@@ -545,6 +584,7 @@ struct PlannerChecks {
             let localization = LocalizationService(selectedLanguage: language)
             check(localization.tr("popover.sync.now") == (language == .russian ? "Синхронизировать календарь" : "Sync calendar"), "calendar sync command")
             check(localization.tr("updates.check") == (language == .russian ? "Проверить обновление приложения" : "Check for app updates"), "app check command")
+            try await checkSettingsNavigation(preview, localization, check: check)
             let demoKey = "PlannerChecks.popup." + UUID().uuidString
             let demoPrefs = UserDefaults(suiteName: demoKey)!
             defer { demoPrefs.removePersistentDomain(forName: demoKey) }

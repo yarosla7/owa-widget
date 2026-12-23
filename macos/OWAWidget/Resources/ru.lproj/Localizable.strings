@@ -15,6 +15,7 @@
 
 "settings.tab.accounts" = "Аккаунты";
 "settings.tab.preferences" = "Настройки";
+"settings.tab.updates" = "Обновления";
 "settings.tab.about" = "О приложении";
 "settings.accounts.empty.title" = "Аккаунтов пока нет";
 "settings.accounts.empty.subtitle" = "Нажмите +, чтобы добавить Exchange-аккаунт";

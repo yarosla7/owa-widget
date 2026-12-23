@@ -9,25 +9,42 @@ struct SettingsView: View {
         _vm = StateObject(wrappedValue: SettingsViewModel(calendarService: calendarService))
     }
 
+    private enum SectionID {
+        case accounts, preferences, updates, about
+    }
+
+    @State private var section: SectionID = .accounts
+
     var body: some View {
-        TabView {
-            accountsTab
-                .tabItem { Label(localization.tr("settings.tab.accounts"), systemImage: "person.2") }
-                .onAppear { DiagnosticLog.event("SettingsView accounts tab appeared") }
+        VStack(spacing: 0) {
+            // Keep navigation in the content area so the window toolbar cannot collapse it.
+            Picker(localization.tr("window.settings.title"), selection: $section) {
+                Text(localization.tr("settings.tab.accounts")).tag(SectionID.accounts)
+                Text(localization.tr("settings.tab.preferences")).tag(SectionID.preferences)
+                Text(localization.tr("settings.tab.updates")).tag(SectionID.updates)
+                Text(localization.tr("settings.tab.about")).tag(SectionID.about)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityIdentifier("settings.sections")
+            .fixedSize()
+            .padding(.horizontal, 6)
+            .padding(.vertical, 12)
 
-            PreferencesView(vm: vm)
-                .tabItem { Label(localization.tr("settings.tab.preferences"), systemImage: "slider.horizontal.3") }
-                .onAppear { DiagnosticLog.event("SettingsView preferences tab appeared") }
+            Divider()
 
-            UpdateSettingsView()
-                .tabItem { Label(localization.copy("Обновления", "Updates"), systemImage: "arrow.down.circle") }
-
-            AboutView()
-                .tabItem { Label(localization.tr("settings.tab.about"), systemImage: "info.circle") }
-                .onAppear { DiagnosticLog.event("SettingsView about tab appeared") }
+            switch section {
+            case .accounts:
+                accountsTab
+            case .preferences:
+                PreferencesView(vm: vm)
+            case .updates:
+                UpdateSettingsView()
+            case .about:
+                AboutView()
+            }
         }
-        .frame(width: 480)
-        .onAppear { DiagnosticLog.event("SettingsView TabView appeared") }
+        .frame(minWidth: 480, idealWidth: 520, minHeight: 420, idealHeight: 520)
         .sheet(item: $vm.editingAccount) { _ in
             accountSheet
         }

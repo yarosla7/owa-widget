@@ -234,7 +234,7 @@ struct PreferencesView: View {
                 .disabled(!vm.hasUnsavedChanges)
             }
             .padding(12)
-            .background(.regularMaterial)
+            .background(Color(nsColor: .windowBackgroundColor))
         }
     }
 }
