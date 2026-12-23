@@ -8,6 +8,7 @@ struct DayGrid {
         let height: Double
         let depth: Int?
         let stemStart: Double
+        let sharesFocusLane: Bool
         var id: HourSlotMeetingItem.ID { item.id }
         var columns: Int { depth == nil ? item.laneCount : 1 }
 
@@ -17,6 +18,12 @@ struct DayGrid {
             let right = depth == nil ? x + column : width
             return TimelineCardFrame(xOffset: x, yOffset: top, width: max(0, right - x - 5), height: height)
         }
+    }
+
+    struct FocusSlot: Identifiable {
+        let interval: DateInterval
+        let sharesRow: Bool
+        var id: Date { interval.start }
     }
 
     private struct Row {
@@ -30,13 +37,49 @@ struct DayGrid {
     }
 
     let cards: [Card]
+    let focusSlots: [FocusSlot]
+    private static let minimumLane = 112.0
+    private let sharedCardWidth: Double
+    let minimumWidth: Double
+
+    // Reserve one consistent lane across partial overlaps, including a gap
+    // spanning several independent clusters. Never move a time anchor.
+    private func focusWidth(in width: Double) -> Double {
+        min(196, max(Self.minimumLane, min(width * 0.35, width - sharedCardWidth)))
+    }
+
+    func frame(for card: Card, in width: Double) -> TimelineCardFrame {
+        card.frame(in: card.sharesFocusLane ? width - focusWidth(in: width) : width)
+    }
+
+    func frame(for slot: FocusSlot, in width: Double) -> TimelineCardFrame {
+        let span = slot.interval
+        let w = slot.sharesRow ? focusWidth(in: width) : width
+        return TimelineCardFrame(xOffset: width - w, yOffset: y(span.start) + 2,
+                                 width: w, height: max(0, y(span.end) - y(span.start) - 4))
+    }
+
     private let times: [Date]
     private let positions: [Date: Double]
 
-    init(items: [HourSlotMeetingItem], start: Date, end: Date, popup: Bool) {
+    init(items: [HourSlotMeetingItem], start: Date, end: Date, popup: Bool,
+         openings: [DateInterval] = []) {
+        let visible = openings.filter { $0.start < end && start < $0.end && $0.duration > 0 }
+        var sharedStarts = Set<Date>()
+        var sharedCards = Set<HourSlotMeetingItem.ID>()
         var rows: [Row] = []
         for group in TimelineMeetingLayout.makeOverlapClusters(items: items) {
-            let stairs = popup && (group.first?.laneCount ?? 1) >= 3
+            // Cancelled, declined and explicitly free cards remain visible but
+            // do not consume availability. Keep every lane in their cluster aligned.
+            guard let first = group.first else { continue }
+            let left = max(start, first.event.startDate)
+            let right = min(end, group.reduce(first.event.endDate) { max($0, $1.event.endDate) })
+            let hits = visible.filter { $0.start < right && left < $0.end }
+            if !hits.isEmpty {
+                sharedStarts.formUnion(hits.map(\.start))
+                sharedCards.formUnion(group.map(\.id))
+            }
+            let stairs = popup && first.laneCount + (hits.isEmpty ? 0 : 1) >= 3
             var active: [Date] = []
             var i = 0
             while i < group.count {
@@ -81,7 +124,7 @@ struct DayGrid {
         positions = points
         // Continue a branch when concurrency drops back to a shallower level.
         var stems = [0.0, 0.0, 0.0]
-        cards = rows.map { row in
+        let laidOut = rows.map { row in
             let top = points[row.start]!
             let stride = (points[row.end]! - top) / Double(row.count)
             let y = top + Double(row.index) * stride + 1
@@ -90,8 +133,13 @@ struct DayGrid {
             if level < 2 { stems[level + 1] = y + stride - 5 }
             stems[level] = y + 12
             return Card(item: row.item, top: y, height: stride - 5,
-                        depth: row.depth, stemStart: stemStart)
+                        depth: row.depth, stemStart: stemStart, sharesFocusLane: sharedCards.contains(row.item.id))
         }
+        cards = laidOut
+        focusSlots = visible.map { FocusSlot(interval: $0, sharesRow: sharedStarts.contains($0.start)) }
+        sharedCardWidth = Double(laidOut.filter(\.sharesFocusLane).map(\.columns).max() ?? 0) * 138
+        minimumWidth = max(Double(laidOut.map(\.columns).max() ?? 1) * 138,
+                           sharedCardWidth + Self.minimumLane)
     }
 
     func y(_ time: Date) -> Double {

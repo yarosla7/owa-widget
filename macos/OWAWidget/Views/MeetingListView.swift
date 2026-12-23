@@ -94,9 +94,9 @@ struct MeetingListView: View {
         )
 
         if let first = slots.first, let last = slots.last {
-            let grid = DayGrid(items: slots.flatMap(\.items), start: first.startDate, end: last.endDate, popup: popup)
+            let grid = DayGrid(items: slots.flatMap(\.items), start: first.startDate, end: last.endDate, popup: popup, openings: openings)
             let columns = grid.cards.map(\.columns).max() ?? 1
-            let minWidth = timeColumnWidth + 10 + CGFloat(columns) * 138
+            let minWidth = timeColumnWidth + 10 + grid.minimumWidth
             let height = grid.y(last.endDate)
             GeometryReader { geo in
                 if geo.size.width < minWidth {
@@ -136,27 +136,13 @@ struct MeetingListView: View {
 
             GeometryReader { geo in
                 ZStack(alignment: .topLeading) {
-                    ForEach(openings, id: \.start) { gap in
-                        let inset = timeColumnWidth + 10
-                        let height = grid.y(gap.end) - grid.y(gap.start)
-                        Button { reserve(gap.start) } label: {
-                            HStack {
-                                Label(localization.span(gap), systemImage: "scope")
-                                Spacer()
-                                Text(localization.length(Int(gap.duration / 60)))
-                            }
-                            .font(.caption.weight(.medium)).monospacedDigit()
-                            .padding(.horizontal, 10)
-                            .frame(width: max(0, geo.size.width - inset), height: max(0, height - 4))
-                            .foregroundStyle(PlannerTint.current)
-                            .background(PlannerTint.current.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
-                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(PlannerTint.current.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-                        }
-                        .buttonStyle(.plain).help("Focus Time")
-                        .offset(x: inset, y: grid.y(gap.start) + 2)
+                    let inset = timeColumnWidth + 10
+                    let width = max(grid.minimumWidth, geo.size.width - inset)
+                    ForEach(grid.focusSlots) { slot in
+                        focusButton(slot.interval, frame: grid.frame(for: slot, in: width))
                     }
                     ForEach(grid.cards) { card in
-                        meetingCard(card, width: geo.size.width)
+                        meetingCard(card, frame: grid.frame(for: card, in: width))
                     }
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
@@ -164,9 +150,39 @@ struct MeetingListView: View {
         }
     }
 
-    private func meetingCard(_ card: DayGrid.Card, width: CGFloat) -> some View {
+    private func focusButton(_ gap: DateInterval, frame: TimelineCardFrame) -> some View {
+        let span = localization.span(gap)
+        let duration = localization.length(Int(gap.duration / 60))
+        return Button { reserve(gap.start) } label: {
+            ViewThatFits {
+                HStack {
+                    Label(span, systemImage: "scope")
+                    Spacer()
+                    Text(duration)
+                }
+                VStack(spacing: 2) {
+                    Text(span)
+                    Label(duration, systemImage: "scope")
+                }
+                Text(span)
+            }
+            .font(.caption.weight(.medium)).monospacedDigit()
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .frame(width: frame.width, height: frame.height)
+            .foregroundStyle(PlannerTint.current)
+            .background(PlannerTint.current.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(PlannerTint.current.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Focus Time, \(span), \(duration)")
+        .help("Focus Time · \(span) · \(duration)")
+        .position(x: timeColumnWidth + 10 + frame.centerX, y: frame.centerY)
+    }
+
+    private func meetingCard(_ card: DayGrid.Card, frame: TimelineCardFrame) -> some View {
         let inset = timeColumnWidth + 10
-        let frame = card.frame(in: width - inset)
         let event = card.item.event
         return Button { onSelect(event) } label: {
             TimelineMeetingBlockView(

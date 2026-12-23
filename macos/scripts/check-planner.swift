@@ -186,6 +186,52 @@ struct PlannerChecks {
                                                              startHour: 9, endHour: 18)
             return DayGrid(items: slots.flatMap(\.items), start: at(9), end: at(18), popup: popup)
         }
+        // A visible non-blocking meeting and Focus Time must remain independently clickable.
+        let freeCard = CalendarEvent(id: "free", title: "Free", startDate: at(17), endDate: at(18),
+            location: nil, bodyPreview: nil, joinURL: nil, platform: .generic, isAllDay: false,
+            organizer: nil, accountID: account, isMarkedFree: true)
+        let cancelled = event("cancelled", 17, 18, cancelled: true)
+        let declined = event("declined", 17, 18, declined: true)
+        let prior = event("prior", 16, 17)
+        let lastHour = DateInterval(start: at(17), end: at(18))
+        for popup in [true, false] {
+            for rows in [[cancelled], [declined], [freeCard], [cancelled, declined, freeCard],
+                         [prior, cancelled], [prior], [cancelled, event("replacement", 17, 18)]] {
+                let work = Workday(monday, events: rows, calendar: cal)
+                let slots = TimelineMeetingLayout.makeHourSlots(events: rows, sectionDate: monday,
+                    calendar: cal, startHour: 9, endHour: 18)
+                for now in [at(16), at(17, 30)] {
+                    let available = work.available(after: now)
+                    let layout = DayGrid(items: slots.flatMap(\.items), start: at(9), end: at(18),
+                                         popup: popup, openings: available)
+                    check(layout.focusSlots.map(\.interval) == available, "keep every bookable interval intact")
+                    check(layout.cards.count == rows.count, "keep every visible event")
+                    if rows.count == 2 && !rows.contains(where: { $0.id == prior.id }) {
+                        check(layout.focusSlots.allSatisfy { $0.interval.end <= lastHour.start }, "replacement occupies the hour")
+                    }
+                    if rows.first?.id == prior.id && now == at(16) {
+                        check(available == [lastHour], "free 17:00 to 18:00")
+                    }
+                    for width in [layout.minimumWidth, max(layout.minimumWidth, 310), 900] {
+                        for slot in layout.focusSlots {
+                            let f = layout.frame(for: slot, in: width)
+                            check(f.width >= 112 && f.height >= 26, "readable focus button")
+                            for card in layout.cards {
+                                let c = layout.frame(for: card, in: width)
+                                let spans = c.yOffset < f.yOffset + f.height && f.yOffset < c.yOffset + c.height
+                                check(!spans || c.xOffset + c.width <= f.xOffset, "focus never covers a meeting")
+                                if card.item.event.id == prior.id {
+                                    check(c.width == width - 5, "adjacent event keeps full width")
+                                }
+                            }
+                            if rows.count == 1 && rows[0].id == prior.id {
+                                check(f.width == width, "adjacent free slot keeps full width")
+                            }
+                        }
+                    }
+                }
+            }
+        }
         func fullDay(_ events: [CalendarEvent], _ popup: Bool = true) -> DayGrid {
             let slots = TimelineMeetingLayout.makeHourSlots(events: events, sectionDate: monday, calendar: cal)
             return DayGrid(items: slots.flatMap(\.items), start: monday, end: at(24), popup: popup)
