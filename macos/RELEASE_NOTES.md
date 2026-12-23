@@ -1,3 +1,39 @@
+## v1.0.51 - 2026-12-23
+
+### RU
+
+#### Что изменилось
+
+- В настройках Mac все четыре раздела видны сразу. «Аккаунты», «Настройки», «Обновления» и «О приложении» открываются одним нажатием, без меню за стрелкой.
+- При переключении разделов строка остаётся на месте. Подписи помещаются и в узком окне шириной 480 пунктов.
+- При прокрутке формы содержимое больше не просвечивает под кнопкой «Сохранить настройки».
+
+#### Установка
+
+Этот выпуск предназначен для ручной установки. Он содержит локальную подпись ad hoc без Developer ID и нотариализации Apple. macOS может запретить запуск. Если проверка системы не пройдена, оставьте установленную версию и не отключайте защиту.
+
+1. Для macOS 13 и новее на Apple Silicon и Intel скачайте `OWAWidget-v1.0.51-macos.zip` и `SHA256SUMS.txt` из [выпуска macos-manual-v1.0.51](https://github.com/yarosla7/owa-widget/releases/tag/macos-manual-v1.0.51).
+2. В папке загрузки выполните `shasum -a 256 -c SHA256SUMS.txt`. Контрольная сумма позволяет проверить целостность архива. Она не подтверждает личность издателя.
+3. Сохраните копию предыдущего приложения, распакуйте архив, закройте виджет и замените `OWAWidget.app` в «Программах». Удалять настройки и учётные записи не нужно.
+4. Кнопка «Обновить» проверяет отдельный канал подписанных выпусков. Этот архив через неё не устанавливается. Для перехода на подписанные обновления потребуется один раз вручную установить сборку с ключом проверки.
+
+### EN
+
+#### What changed
+
+- All four sections are visible in the Mac settings window. Open Accounts, Preferences, Updates or About in one click.
+- The section selector stays in place as you switch sections, even in a 480-point-wide window.
+- Scrolling content no longer shows through the Save Preferences bar.
+
+#### Installation
+
+This manual build has an ad hoc signature and no Apple Developer ID or notarization. macOS may block it. If that happens, keep your previous version and leave system protections enabled.
+
+1. On macOS 13 or later, download the universal `OWAWidget-v1.0.51-macos.zip` and `SHA256SUMS.txt` from [macos-manual-v1.0.51](https://github.com/yarosla7/owa-widget/releases/tag/macos-manual-v1.0.51).
+2. In your download directory, run `shasum -a 256 -c SHA256SUMS.txt`. This checks archive integrity only. It does not authenticate the publisher.
+3. Keep a backup of your previous app. Extract the archive, quit the widget and replace `OWAWidget.app` in Applications. Keep your preferences and accounts.
+4. The Update button checks the separate signed channel. This archive is manual only. To switch to signed updates, install a build containing the verification key manually once.
+
 ## v1.0.50 - 2026-12-23
 
 ### RU

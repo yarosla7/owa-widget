@@ -15,6 +15,7 @@
 
 "settings.tab.accounts" = "Accounts";
 "settings.tab.preferences" = "Preferences";
+"settings.tab.updates" = "Updates";
 "settings.tab.about" = "About";
 "settings.accounts.empty.title" = "No accounts yet";
 "settings.accounts.empty.subtitle" = "Click + to add your Exchange account";
