@@ -12,7 +12,9 @@
 
 В разделе **Настройки → Обновления** можно проверить версию вручную или включить «Уведомлять о новых версиях». Виджет проверяет GitHub при запуске и затем не чаще раза в сутки. Установку запускает пользователь.
 
-**macOS** · [Стабильная версия 1.0.51 (33) для Apple Silicon и Intel](https://github.com/yarosla7/owa-widget/releases/tag/macos-manual-v1.0.51). Для ручной установки скачайте ZIP и проверьте его по `SHA256SUMS.txt`.
+**macOS 13 и новее** · [Стабильная версия 1.0.52 (34) для Apple Silicon и Intel](https://github.com/yarosla7/owa-widget/releases/tag/macos-manual-v1.0.52) · [Скачать ZIP](https://github.com/yarosla7/owa-widget/releases/download/macos-manual-v1.0.52/OWAWidget-v1.0.52-macos.zip) · [Контрольная сумма SHA-256](https://github.com/yarosla7/owa-widget/releases/download/macos-manual-v1.0.52/SHA256SUMS.txt)
+
+Этот выпуск для macOS устанавливается вручную. Сверьте SHA-256, сохраните копию предыдущего приложения, закройте виджет и замените `OWAWidget.app` в «Программах». Если у вас уже стоит 1.0.52 (34), повторная установка не нужна. Общая ссылка GitHub Latest предназначена для Windows.
 
 | Платформа | Код | Основа |
 | --- | --- | --- |
