@@ -1,3 +1,31 @@
+## v1.0.53 - 2026-12-25
+
+### RU
+
+#### Что изменилось
+
+- В сборку 35 встроен открытый ключ обновлений OWA Widget. В разделе «Настройки → Обновления» виджет проверяет стабильные выпуски macOS с GitHub проекта.
+- Перед скачиванием следующей версии виджет запросит подтверждение. Он проверит подпись Ed25519, контрольную сумму, версию и обе архитектуры приложения, затем покажет ZIP в Finder. Замену завершает пользователь.
+
+#### Установка
+
+1. Для перехода с 1.0.52 и более ранних версий один раз скачайте `OWAWidget-v1.0.53-macos.zip` и `SHA256SUMS.txt` из Assets этого выпуска. Архив подходит для Apple Silicon и Intel, macOS 13 и новее. Файл `.zip.sig` нужен для проверки подписи обновления.
+2. В папке загрузки выполните `shasum -a 256 -c SHA256SUMS.txt`. При несовпадении суммы остановитесь. Сохраните копию предыдущего приложения, закройте виджет, распакуйте ZIP и замените `OWAWidget.app` в «Программах». Настройки и данные аккаунта удалять не нужно.
+3. Подпись архива подтверждает выпуск ключом проекта. У приложения локальная подпись ad hoc без Developer ID и нотариализации Apple. Если macOS блокирует запуск, верните предыдущую копию и оставьте защиту включённой.
+
+### EN
+
+#### Changes
+
+- Build 35 includes the public key for OWA Widget updates. Settings → Updates checks stable macOS releases from this repository.
+- Future downloads require confirmation. The widget checks the Ed25519 signature, archive digest, app version and both architectures before revealing the ZIP in Finder. You finish the replacement manually.
+
+#### Installation
+
+1. To upgrade from 1.0.52 or earlier, download `OWAWidget-v1.0.53-macos.zip` and `SHA256SUMS.txt` from this release once. The ZIP supports Apple Silicon and Intel on macOS 13 or later. The `.zip.sig` file is the detached update signature.
+2. Run `shasum -a 256 -c SHA256SUMS.txt` in the download directory. Stop on mismatch. Back up the current app, quit the widget, extract the ZIP and replace `OWAWidget.app` in Applications. Keep your settings and account data.
+3. The archive carries a project signature. The app is ad hoc signed, without Developer ID or Apple notarization. If macOS blocks launch, restore your previous copy and keep system protections enabled.
+
 ## v1.0.52 - 2026-12-23
 
 ### RU
